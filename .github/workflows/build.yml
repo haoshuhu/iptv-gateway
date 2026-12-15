@@ -1,40 +1,36 @@
-name: build
+name: macOS integration diagnostics
 on:
   push:
-    branches-ignore: [diag/macos-integration-timeout]
-  pull_request:
+    branches: [diag/macos-integration-timeout]
 permissions:
   contents: read
 jobs:
-  native:
-    strategy:
-      matrix:
-        os: [macos-latest, ubuntu-latest]
-    runs-on: ${{ matrix.os }}
+  integration:
+    runs-on: macos-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
         with:
           submodules: recursive
           fetch-depth: 0
           persist-credentials: false
-      - run: python3 tools/docs.py --check
-      - run: tools/build.sh
-      - run: python3 tools/audit.py
-  router:
-    runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        target: [mt7620, mt7621, mt7623, filogic]
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          submodules: recursive
-          persist-credentials: false
-      - run: docker build --platform linux/amd64 -t iptv-builder:amd64 -f tools/Builder.Dockerfile tools
-      - run: tools/openwrt.sh ${{ matrix.target }}
-      - run: python3 tools/audit.py
-      - uses: actions/upload-artifact@v4
-        with:
-          name: iptv-gateway-openwrt-${{ matrix.target }}-64mib
-          path: dist/openwrt-${{ matrix.target }}-64mib/*.ipk
+      - name: Build the same Release test targets
+        run: |
+          sw_vers
+          uname -m
+          python3 --version
+          cmake -S . -B build/release -DCMAKE_BUILD_TYPE=Release -DGATEWAY_TESTS=ON
+          cmake --build build/release -j 4
+      - name: Run only integration and dump Python stacks at 75 seconds
+        shell: bash
+        run: |
+          set -euo pipefail
+          diag=$(mktemp -d)
+          trap 'rm -rf "$diag"' EXIT
+          cat > "$diag/sitecustomize.py" <<'PY'
+          import faulthandler, os, sys
+          if os.path.basename(sys.argv[0]) == 'integration.py':
+              faulthandler.dump_traceback_later(75)
+          PY
+          PYTHONUNBUFFERED=1 PYTHONPATH="$diag${PYTHONPATH:+:$PYTHONPATH}" \
+            ctest --test-dir build/release --no-tests=error -R '^integration$' -V
