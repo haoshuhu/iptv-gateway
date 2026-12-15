@@ -5,6 +5,7 @@ import http.client
 import http.server
 import re
 import socket
+import socketserver
 import ssl
 import subprocess
 import threading
@@ -40,7 +41,15 @@ class Proxy(http.server.BaseHTTPRequestHandler):
             c.close()
 
 
-class Proxy6(http.server.ThreadingHTTPServer):
+class LoopbackServer(http.server.ThreadingHTTPServer):
+    def server_bind(self):
+        # HTTPServer.server_bind resolves the address with getfqdn().
+        # This fixture only binds numeric loopback addresses.
+        socketserver.TCPServer.server_bind(self)
+        self.server_name, self.server_port = self.server_address[:2]
+
+
+class LoopbackServer6(LoopbackServer):
     address_family = socket.AF_INET6
 
 
@@ -77,7 +86,7 @@ def forward(root, ver, port):
     ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     ctx.load_cert_chain(cert, key)
     client = ssl.create_default_context(cafile=str(cert))
-    server = Proxy6 if ver == 6 else http.server.ThreadingHTTPServer
+    server = LoopbackServer6 if ver == 6 else LoopbackServer
     with server((host, 0), Proxy) as srv:
         srv.socket = ctx.wrap_socket(srv.socket, server_side=True)
         srv.target = (host, port)

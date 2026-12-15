@@ -839,7 +839,7 @@ lan=192.168.18.0/24
 
 两个地址族共用域名时，外部端口要在两边都可达。若只经 IPv6 后端回源，就配置对应的 `public_base6`。家庭公网地址变化时更新动态 DNS。共享公网 IPv4 没有入站映射时，本户只改端口转发可能仍不通。域名外面能用、屋里失败，要检查路由器回环和内网 DNS。高位端口不能代替访问控制。证书和转发示例见[快速上手](../README.md#公网访问域名和端口转发)。
 
-对应代码见 [config.c · valid_origin L252–297](../src/config/config.c#L252-L297) · [access.c · allowed L27–40](../src/auth/access.c#L27-L40) · [access.c · origin L78–121](../src/auth/access.c#L78-L121) · [config.c · valid_origin L252–297](../src/config/config.c#L252-L297) · [server.c · listener L166–195](../src/gateway/server.c#L166-L195) · [forward.py · forward L48–117](../tests/forward.py#L48-L117)。
+对应代码见 [config.c · valid_origin L252–297](../src/config/config.c#L252-L297) · [access.c · allowed L27–40](../src/auth/access.c#L27-L40) · [access.c · origin L78–121](../src/auth/access.c#L78-L121) · [config.c · valid_origin L252–297](../src/config/config.c#L252-L297) · [server.c · listener L166–195](../src/gateway/server.c#L166-L195) · [forward.py · forward L57–126](../tests/forward.py#L57-L126)。
 
 ### 八、两份配置逐项对照
 
