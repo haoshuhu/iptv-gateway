@@ -1,0 +1,392 @@
+#include "gw.h"
+#include "archive/auth.h"
+#include "archive/catchup.h"
+typedef struct {
+  int fd;
+  bool v6;
+  uint32_t ip;
+} Client;
+static int connections;
+// Availability of an advertised entry does not establish playback rights.
+static const char *source_archive_status(const Health *h) {
+#ifndef GW_TEST_FEED
+  (void)h;
+  return operator_archive_status();
+#else
+  if (!*cfg.playlist)
+    return operator_archive_status();
+  if (h->source_fail == 401 || h->source_fail == 403)
+    return "rejected";
+  if (h->source_fail)
+    return "source_error";
+  if (!h->synced)
+    return "pending";
+  return h->catchup ? "listed" : "unmatched";
+#endif
+}
+static void health(int fd, bool http) {
+  pthread_mutex_lock(&mu);
+  Health h = state;
+  pthread_mutex_unlock(&mu);
+  auth_health(&h);
+  logo_stats(&h);
+  {
+    Catalog *list = catalog_acquire();
+    int n = 0;
+    for (int i = 0; list && i < list->n; i++)
+      if (list->row[i].archive || archive_available(&list->row[i]))
+        n++;
+    h.catchup = n;
+    catalog_release(list);
+  }
+  char b[1200], host[320];
+  time_t now = time(NULL);
+  int n =
+      fmt(b, sizeof b,
+          "{\"ok\":%s,\"channels\":%d,\"catchup\":%d,\"logo_ready\":%d,\"image_"
+          "count\":%d,\"image_bytes\":%d,\"epg_"
+          "chans\":%d,\"epg_progs\":%d,"
+          "\"new_channels\":%d,\"active\":%d,\"media_up\":%d,\"source_error\":%"
+          "d,\"epg_fail\":%d,"
+          "\"refreshing\":%d,\"epg_busy\":%d,\"source_age\":%ld,\"epg_age\":%"
+          "ld,\"uptime\":%ld,\"v6_ready\":%s,\"archive_status\":\"%s\","
+          "\"auth\":\"%s\",\"auth_ready\":%s,\"auth_age\":%d}\n",
+          h.channels && h.media_up && h.programmes && h.auth_ready ? "true" : "false",
+          h.channels, h.catchup, h.logos, h.image_count, h.image_bytes,
+          h.epg_channels, h.programmes, h.discovered, h.active, h.media_up,
+          h.source_fail, h.epg_fail, h.source_busy, h.epg_busy,
+          h.synced ? (long)(now - h.synced) : -1L,
+          h.epg_at ? (long)(now - h.epg_at) : -1L, (long)(now - h.started),
+          origin(true, host, sizeof host) >= 0 ? "true" : "false",
+          source_archive_status(&h), auth_state_name(h.auth_state),
+          h.auth_ready ? "true" : "false",
+          h.auth_since ? (int)(now - h.auth_since) : -1);
+  if (http)
+    response(fd, 200, "application/json", b, n);
+  else
+    write_all(fd, b, n);
+}
+static void handle(int fd, bool v6, uint32_t peer) {
+  char buf[8192];
+  size_t used = 0;
+  while (used < sizeof buf - 1) {
+    ssize_t n = read(fd, buf + used, sizeof buf - 1 - used);
+    if (n <= 0)
+      return;
+    used += n;
+    buf[used] = 0;
+    if (strstr(buf, "\r\n\r\n"))
+      break;
+  }
+  if (!strstr(buf, "\r\n\r\n") || strncmp(buf, "GET /", 5)) {
+    error_response(fd, 400);
+    return;
+  }
+  char *path = buf + 4, *space = strchr(path, ' ');
+  if (!space) {
+    error_response(fd, 400);
+    return;
+  }
+  *space = 0;
+  char *q = strchr(path, '?');
+  if (q)
+    *q++ = 0;
+  else
+    q = "";
+  bool only6 = !strcmp(path, "/tv6") || !strcmp(path, "/playlist-v6.m3u");
+  if (!allowed(q, v6, peer) || (!v6 && only6 && !allowed(q, true, peer))) {
+    error_response(fd, (needs_token(v6) || only6) ? 401 : 403);
+    return;
+  }
+  if (!strcmp(path, "/") || !strcmp(path, "/health") ||
+      !strcmp(path, "/status"))
+    health(fd, true);
+  else if (!strcmp(path, "/playlist.m3u") ||
+           !strcmp(path, "/playlist-v4.m3u") ||
+           !strcmp(path, "/playlist-v6.m3u"))
+    playlist_get(fd, v6 || only6);
+  else if (!strcmp(path, "/epgiptv.gz") || !strcmp(path, "/epgiptv.xml.gz"))
+    guide_get(fd, true, v6);
+  else if (!strcmp(path, "/epgiptv.xml"))
+    guide_get(fd, false, v6);
+  else if (!strncmp(path, "/logo/", 6)) {
+    char *no = path + 6;
+    char *dot = strrchr(no, '.');
+    if (dot && (!strcmp(dot, ".png") || !strcmp(dot, ".jpg")))
+      *dot = 0;
+    if (!key_ok(no) || strlen(no) >= 16)
+      error_response(fd, 404);
+    else
+      logo_get(fd, no);
+  } else if (!strcmp(path, "/tv") || !strcmp(path, "/tv6")) {
+    char no[16], url[URL_CAP + 100];
+    if (!query(q, "ch", no, sizeof no)) {
+      error_response(fd, 400);
+      return;
+    }
+    Catalog *list = catalog_acquire();
+    const Channel *ch = lookup(list, no);
+    if (!ch) {
+      catalog_release(list);
+      error_response(fd, 404);
+      return;
+    }
+    int code = stream_url(ch, q, url, sizeof url, time(NULL));
+    catalog_release(list);
+    if (code != 200) {
+      error_response(fd, code);
+      return;
+    }
+    pthread_mutex_lock(&mu);
+    bool full = state.active >= cfg.clients;
+    if (!full)
+      state.active++;
+    pthread_mutex_unlock(&mu);
+    if (full) {
+      error_response(fd, 503);
+      return;
+    }
+    relay(fd, url);
+    pthread_mutex_lock(&mu);
+    state.active--;
+    pthread_mutex_unlock(&mu);
+  } else
+    error_response(fd, 404);
+}
+static void *client_thread(void *arg) {
+  Client c = *(Client *)arg;
+  free(arg);
+  handle(c.fd, c.v6, c.ip);
+  close(c.fd);
+  pthread_mutex_lock(&mu);
+  connections--;
+  pthread_mutex_unlock(&mu);
+  return NULL;
+}
+static int listener(bool six) {
+  int fd = socket(six ? AF_INET6 : AF_INET, SOCK_STREAM, 0);
+  if (fd < 0)
+    return -1;
+  fcntl(fd, F_SETFD, FD_CLOEXEC);
+  int one = 1, rc;
+  setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof one);
+  if (six) {
+    struct sockaddr_in6 a = {.sin6_family = AF_INET6,
+                             .sin6_port = htons(cfg.port6)};
+    if (!strcmp(cfg.host6, "::1"))
+      a.sin6_addr = in6addr_loopback;
+    if (setsockopt(fd, IPPROTO_IPV6, IPV6_V6ONLY, &one, sizeof one)) {
+      close(fd);
+      return -1;
+    }
+    rc = bind(fd, (struct sockaddr *)&a, sizeof a);
+  } else {
+    struct sockaddr_in a = {.sin_family = AF_INET,
+                            .sin_port = htons(cfg.port4)};
+    if (!strncmp(cfg.host4, "127.", 4))
+      a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    rc = bind(fd, (struct sockaddr *)&a, sizeof a);
+  }
+  if (rc || listen(fd, 128)) {
+    close(fd);
+    return -1;
+  }
+  return fd;
+}
+static void control(int fd) {
+  char cmd[48];
+  ssize_t n = read(fd, cmd, sizeof cmd - 1);
+  if (n <= 0)
+    return;
+  cmd[n] = 0;
+  if (!strcmp(cmd, "status"))
+    health(fd, false);
+  else if (!strcmp(cmd, "refresh")) {
+    request_refresh();
+    write_all(fd, "queued\n", 7);
+  } else if (!strcmp(cmd, "stop")) {
+    stopping = 1;
+    write_all(fd, "stopping\n", 9);
+  }
+}
+int control_request(const char *cmd) {
+  int fd = socket_local(cfg.control, false);
+  if (fd < 0)
+    return -1;
+  if (write_all(fd, cmd, strlen(cmd))) {
+    close(fd);
+    return -1;
+  }
+  shutdown(fd, SHUT_WR);
+  char buf[2048];
+  ssize_t n = read(fd, buf, sizeof buf);
+  if (n > 0)
+    write_all(STDOUT_FILENO, buf, n);
+  close(fd);
+  // The control socket disappears before the scheduler and worker exit.
+  // Do not report a successful stop until a new process can own the lock.
+  if (n > 0 && !strcmp(cmd, "stop")) {
+    char path[PATH_CAP];
+    if (fmt(path, sizeof path, "%s/lock", cfg.runtime) < 0)
+      return -1;
+    int lf = open(path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
+    if (lf < 0)
+      return -1;
+    for (int i = 0; i < 300; ++i) {
+      if (flock(lf, LOCK_EX | LOCK_NB) == 0) {
+        close(lf);
+        return 0;
+      }
+      if (errno != EWOULDBLOCK && errno != EINTR)
+        break;
+      usleep(100000);
+    }
+    close(lf);
+    return -1;
+  }
+  return n > 0 ? 0 : -1;
+}
+static int wait_for_auth(int control_fd) {
+  // The local control socket may report status while the operator login is
+  // pending.  The two player-facing listeners are deliberately absent until
+  // the first challenge exchange has succeeded.
+  while (!stopping && !auth_ready()) {
+    struct pollfd p = {control_fd, POLLIN, 0};
+    int rc = poll(&p, 1, 400);
+    if (rc < 0 && errno != EINTR)
+      return -1;
+    if (rc > 0 && (p.revents & POLLIN)) {
+      int fd = accept(control_fd, NULL, NULL);
+      if (fd >= 0) {
+        control(fd);
+        close(fd);
+      }
+    }
+  }
+  return stopping ? -1 : 0;
+}
+
+int serve(void) {
+  char lock[PATH_CAP];
+  fmt(lock, sizeof lock, "%s/lock", cfg.runtime);
+  int lf = open(lock, O_RDWR | O_CREAT | O_CLOEXEC, 0600);
+  if (lf < 0 || flock(lf, LOCK_EX | LOCK_NB))
+    return -1;
+  int ctl = socket_local(cfg.control, true);
+  if (ctl < 0) {
+    close(lf);
+    return -1;
+  }
+  state.started = time(NULL);
+  auth_start();
+  if (wait_for_auth(ctl)) {
+    auth_stop();
+    close(ctl);
+    unlink(cfg.control);
+    close(lf);
+    return 0;
+  }
+  int l4 = listener(false), l6 = listener(true);
+  if (l4 < 0 || l6 < 0) {
+    if (l4 >= 0)
+      close(l4);
+    if (l6 >= 0)
+      close(l6);
+    auth_stop();
+    close(ctl);
+    unlink(cfg.control);
+    close(lf);
+    return -1;
+  }
+  struct pollfd fds[3] = {{l4, POLLIN, 0}, {l6, POLLIN, 0}, {ctl, POLLIN, 0}};
+  build_catalog(true);
+  guide_restore();
+  if (start_media()) {
+    close(l4);
+    close(l6);
+    close(ctl);
+    auth_stop();
+    unlink(cfg.control);
+    close(lf);
+    return -1;
+  }
+  pthread_t source, guide;
+  if (pthread_create(&source, NULL, scheduler, NULL) ||
+      pthread_create(&guide, NULL, scheduler, &cfg)) {
+    stop_media();
+    auth_stop();
+    close(l4);
+    close(l6);
+    close(ctl);
+    unlink(cfg.control);
+    close(lf);
+    return -1;
+  }
+  pthread_attr_t attr;
+  pthread_attr_init(&attr);
+  pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
+  pthread_attr_setstacksize(&attr, 256 * 1024);
+  archive_start();
+  note("operator authentication complete; listening on IPv4 and IPv6");
+  while (!stopping) {
+    monitor_media();
+    int rc = poll(fds, 3, 400);
+    if (rc < 0 && errno != EINTR)
+      break;
+    if (rc <= 0)
+      continue;
+    for (int i = 0; i < 3; i++)
+      if (fds[i].revents & POLLIN) {
+        struct sockaddr_storage a = {0};
+        socklen_t len = sizeof a;
+        int fd = accept(fds[i].fd, (struct sockaddr *)&a, &len);
+        if (fd < 0)
+          continue;
+        fcntl(fd, F_SETFD, FD_CLOEXEC);
+        struct timeval tv = {i == 2 ? 1 : cfg.timeout, 0};
+        setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
+        setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof tv);
+        if (i == 2) {
+          control(fd);
+          close(fd);
+          continue;
+        }
+        pthread_mutex_lock(&mu);
+        bool busy = connections >= cfg.clients + cfg.aux_clients;
+        if (!busy)
+          connections++;
+        pthread_mutex_unlock(&mu);
+        if (busy) {
+          error_response(fd, 503);
+          close(fd);
+          continue;
+        }
+        Client *c = malloc(sizeof *c);
+        pthread_t th;
+        if (c) {
+          *c = (Client){fd, i == 1,
+                        i ? 0
+                          : ntohl(((struct sockaddr_in *)&a)->sin_addr.s_addr)};
+          if (!pthread_create(&th, &attr, client_thread, c))
+            continue;
+          free(c);
+        }
+        close(fd);
+        pthread_mutex_lock(&mu);
+        connections--;
+        pthread_mutex_unlock(&mu);
+      }
+  }
+  stopping = 1;
+  for (int i = 0; i < 3; i++)
+    close(fds[i].fd);
+  unlink(cfg.control);
+  archive_stop();
+  stop_media();
+  auth_stop();
+  pthread_attr_destroy(&attr);
+  pthread_join(source, NULL);
+  pthread_join(guide, NULL);
+  close(lf);
+  return 0;
+}

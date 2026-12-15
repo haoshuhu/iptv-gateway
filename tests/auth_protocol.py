@@ -1,0 +1,152 @@
+#!/usr/bin/env python3
+"""Exercise the challenge login and independent renewal against a local portal."""
+
+import http.server
+import socket
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+from contextlib import contextmanager
+from pathlib import Path
+from urllib.parse import urlsplit
+
+from integration import configure, get, port, wait_for
+
+SID = "0123456789abcdef0123456789abcdef"
+PROFILE = {
+    "user_id": "LOCAL-READER-47",
+    "stbid": "LOCAL-BOX-47",
+    "mac": "020000000047",
+    "lan_ip": "192.0.2.47",
+    "stb_ip": "192.0.2.48",
+    "easip": "192.0.2.80",
+    "networkid": "LOCAL-NET-47",
+    "serterminalno": "LOCAL-SERIAL-47",
+    "des_key": "LOCALKEY",
+}
+
+
+class Portal(http.server.BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+
+    def log_message(self, *args):
+        pass
+
+    def _send(self, body=b"", cookie=None, status=200):
+        self.send_response(status)
+        self.send_header("Content-Length", str(len(body)))
+        if cookie:
+            self.send_header("Set-Cookie", f"JSESSIONID={cookie}; Path=/")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_GET(self):
+        path = urlsplit(self.path).path
+        if path.endswith("/getencrypttoken.jsp"):
+            self.server.token_calls += 1
+            self._send("GetAuthInfo('VALIDCHALLENGE')".encode())
+        elif path.endswith("/TVOD_URLS.jsp"):
+            self.server.tvod_calls += 1
+            self._send(b'{"playUrl":"rtsp://127.0.0.1:554/fake"}')
+        else:
+            self._send(status=404)
+
+    def do_POST(self):
+        path = urlsplit(self.path).path
+        length = int(self.headers.get("Content-Length", "0"))
+        self.rfile.read(length)
+        if path.endswith("/auth.jsp"):
+            self.server.auth_calls += 1
+            self._send(
+                b"UserID=000000000000&amp;AuthFinish "
+                b"<script>jsSetConfig('UserToken','FAKE-TOKEN');</script>"
+                b"</html>",
+                cookie=SID,
+            )
+        elif path.endswith("/funcportalauth.jsp"):
+            self.server.login_calls += 1
+            self._send(b"ok", cookie=SID)
+        else:
+            self._send(status=404)
+
+
+@contextmanager
+def gateway(exe, root, environment):
+    with (root / "service.log").open("ab") as log:
+        p = subprocess.Popen([exe, "run", "-C", root], stdout=log, stderr=log, env=environment)
+        try:
+            yield p
+        finally:
+            if p.poll() is None:
+                p.terminate()
+            p.wait(timeout=15)
+
+
+def main():
+    exe = Path(sys.argv[1]).resolve()
+    with http.server.ThreadingHTTPServer(("127.0.0.1", 0), Portal) as srv, \
+         tempfile.TemporaryDirectory(dir="/tmp") as tmp:
+        srv.token_calls = srv.auth_calls = srv.login_calls = srv.tvod_calls = 0
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        root = Path(tmp)
+        feed = root / "feed.m3u"
+        guide = root / "guide.xml"
+        feed.write_text(
+            '#EXTM3U\n#EXTINF:-1 tvg-id="001" tvg-chno="7",Demo\n'
+            "rtsp://127.0.0.1:554/demo\n"
+        )
+        guide.write_text(
+            '<tv><channel id="001"><display-name>Demo</display-name></channel>'
+            '<programme channel="001"><title>Demo</title></programme></tv>'
+        )
+        v4, v6 = port(socket.AF_INET), port(socket.AF_INET6)
+        configure(
+            exe,
+            root,
+            dict(port4=v4, port6=v6, catalogue="custom", playlist=str(feed), xmltv=str(guide)),
+            PROFILE,
+        )
+        env = dict(os.environ)
+        env.pop("GW_TEST_AUTH_BYPASS", None)
+        env.pop("GW_TEST_AUTH_FAIL", None)
+        env["GW_TEST_AUTH_PORTAL"] = f"127.0.0.1:{srv.server_port}"
+        env["GW_TEST_AUTH_EPG"] = f"127.0.0.1:{srv.server_port}"
+        env["GW_TEST_AUTH_CHECK_SECONDS"] = "1"
+        env["GW_TEST_AUTH_ROTATE_SECONDS"] = "3"
+        with gateway(exe, root, env):
+            def status():
+                result = subprocess.run(
+                    [exe, "status", "-C", root], env=env, capture_output=True
+                )
+                return json.loads(result.stdout) if result.returncode == 0 else {}
+
+            wait_for(lambda: status().get("auth") == "ready", 15)
+            assert srv.login_calls >= 1
+            # No player request is made while waiting.  Renewal has to be
+            # scheduled by the auth thread alone.
+            wait_for(lambda: srv.auth_calls >= 2, 8)
+            wait_for(
+                lambda: json.loads(get("127.0.0.1", v4, "/health"))["catchup"] == 1, 8
+            )
+            m3u = get("127.0.0.1", v4, "/playlist.m3u")
+            assert b"catchup=\"append\"" in m3u and b"catchup-source" in m3u
+            # A listener exists only after authentication, and a new token is
+            # not needed in a log, health object or playlist.
+            status_log = status()
+            assert status_log["auth_ready"] is True
+            logs = (root / "service.log").read_text()
+            body = json.dumps(status_log)
+            for value in PROFILE.values():
+                assert value not in logs and value not in body
+            assert SID not in logs and SID not in body
+            assert "FAKE-TOKEN" not in logs
+            print("PASS: local challenge login, independent renewal and no value disclosure")
+        srv.shutdown()
+
+
+if __name__ == "__main__":
+    main()

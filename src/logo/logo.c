@@ -1,0 +1,164 @@
+#include "platform/platform.h"
+
+typedef struct {
+  char *key;
+  unsigned char *bytes;
+  size_t size;
+  time_t refresh;
+  uint64_t used;
+} Image;
+static Image images[PLATFORM_IMAGES];
+static size_t total;
+static uint64_t tick;
+static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_mutex_t loader = PTHREAD_MUTEX_INITIALIZER;
+
+static const char *image_type(const unsigned char *p, size_t n) {
+  if (n >= 8 && !memcmp(p, "\x89PNG\r\n\x1a\n", 8))
+    return "image/png";
+  if (n > 3 && p[0] == 255 && p[1] == 216 && p[2] == 255)
+    return "image/jpeg";
+  return NULL;
+}
+static int upstream(char *out, size_t len, const Channel *ch) {
+  if (!ch || !ch->logo)
+    return -1;
+  return fmt(out, len, "%s%s", builtin_mode() ? platform.picture : "",
+             ch->logo);
+}
+int logo_address(char *out, size_t len, const char *host, const Channel *ch,
+                 bool gated) {
+  if (!ch || !ch->logo)
+    return -1;
+  if (!strcmp(cfg.logo_mode, "direct"))
+    return upstream(out, len, ch);
+  return fmt(out, len, "%s/logo/%s?v=1%s%s", host, ch->no,
+             gated ? "&token=" : "", gated ? cfg.access_token : "");
+}
+static Image *find_image(const char *key) {
+  for (size_t i = 0; i < PLATFORM_IMAGES; i++)
+    if (images[i].key && !strcmp(images[i].key, key))
+      return &images[i];
+  return NULL;
+}
+static void discard(Image *im) {
+  if (!im)
+    return;
+  total -= im->size;
+  free(im->key);
+  free(im->bytes);
+  *im = (Image){0};
+}
+static Image *oldest(void) {
+  Image *victim = &images[0];
+  for (size_t i = 1; i < PLATFORM_IMAGES; i++)
+    if (images[i].used < victim->used)
+      victim = &images[i];
+  return victim;
+}
+void logo_stats(Health *h) {
+  Catalog *c = catalog_acquire();
+  pthread_mutex_lock(&lock);
+  h->logos = h->image_count = 0;
+  h->image_bytes = (int)total;
+  for (size_t j = 0; j < PLATFORM_IMAGES; j++)
+    if (images[j].size)
+      h->image_count++;
+  for (int i = 0; c && i < c->n; i++) {
+    const char *key = c->row[i].logo;
+    if (!key)
+      continue;
+    Image *im = find_image(key);
+    if (!strcmp(cfg.logo_mode, "direct") || (im && im->size))
+      h->logos++;
+  }
+  pthread_mutex_unlock(&lock);
+  catalog_release(c);
+}
+// Cache hits never wait for a slow network read. A single loader coalesces
+// simultaneous misses and bounds temporary image storage on small routers.
+static bool serve_cached(int fd, const char *key, bool allow_stale) {
+  pthread_mutex_lock(&lock);
+  Image *im = find_image(key);
+  if (!im || (!allow_stale && im->refresh <= time(NULL))) {
+    pthread_mutex_unlock(&lock);
+    return false;
+  }
+  im->used = ++tick;
+  size_t n = im->size;
+  unsigned char *copy = n ? malloc(n) : NULL;
+  if (copy)
+    memcpy(copy, im->bytes, n);
+  pthread_mutex_unlock(&lock);
+  if (copy) {
+    response(fd, 200, image_type(copy, n), copy, n);
+    free(copy);
+  } else
+    error_response(fd, n ? 503 : 502);
+  return true;
+}
+static void load_image(const Channel *ch, const char *url) {
+  unsigned char *buf = NULL;
+  size_t size = 0;
+  int code = fetch_bytes(url, &buf, 128 * 1024, &size);
+  bool valid = code == 200 && image_type(buf, size);
+  pthread_mutex_lock(&lock);
+  Image *im = find_image(ch->logo);
+  if (!valid && im) {
+    im->refresh = time(NULL) + cfg.logo_retry;
+    goto done;
+  }
+  char *key = strdup(ch->logo);
+  if (!key)
+    goto done;
+  discard(im);
+  while (total + (valid ? size : 0) > (size_t)cfg.logo_max_bytes) {
+    Image *victim = NULL;
+    for (size_t i = 0; i < PLATFORM_IMAGES; i++)
+      if (images[i].size && (!victim || images[i].used < victim->used))
+        victim = &images[i];
+    if (!victim) {
+      free(key);
+      goto done;
+    }
+    discard(victim);
+  }
+  im = oldest();
+  discard(im);
+  im->key = key;
+  im->used = ++tick;
+  im->refresh = time(NULL) + (valid ? cfg.logo_ttl : cfg.logo_retry);
+  if (valid) {
+    unsigned char *exact = realloc(buf, size);
+    if (exact) {
+      im->bytes = exact;
+      buf = NULL;
+      im->size = size;
+      total += size;
+    } else
+      discard(im);
+  }
+done:
+  pthread_mutex_unlock(&lock);
+  free(buf);
+}
+void logo_get(int fd, const char *no) {
+  Catalog *c = catalog_acquire();
+  const Channel *ch = lookup(c, no);
+  char url[URL_CAP + 128];
+  if (strcmp(cfg.logo_mode, "cache") || upstream(url, sizeof url, ch) < 0)
+    error_response(fd, 404);
+  else if (!serve_cached(fd, ch->logo, false)) {
+    pthread_mutex_lock(&loader);
+    pthread_mutex_lock(&lock);
+    Image *im = find_image(ch->logo);
+    bool miss = !im || im->refresh <= time(NULL);
+    pthread_mutex_unlock(&lock);
+    if (miss)
+      load_image(ch, url);
+    pthread_mutex_unlock(&loader);
+    if (!serve_cached(fd, ch->logo, true))
+      error_response(fd, 503);
+  }
+  catalog_release(c);
+}

@@ -1,0 +1,37 @@
+name: build
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  native:
+    strategy:
+      matrix:
+        os: [macos-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          fetch-depth: 0
+          persist-credentials: false
+      - run: python3 tools/docs.py --check
+      - run: tools/build.sh
+      - run: python3 tools/audit.py
+  router:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [mt7620, mt7621, mt7623, filogic]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          persist-credentials: false
+      - run: docker build --platform linux/amd64 -t iptv-builder:amd64 -f tools/Builder.Dockerfile tools
+      - run: tools/openwrt.sh ${{ matrix.target }}
+      - run: python3 tools/audit.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: iptv-gateway-openwrt-${{ matrix.target }}-64mib
+          path: dist/openwrt-${{ matrix.target }}-64mib/*.ipk

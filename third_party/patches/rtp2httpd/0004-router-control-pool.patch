@@ -1,0 +1,10 @@
+--- a/src/buffer_pool.h
++++ b/src/buffer_pool.h
+@@ -21,3 +21,7 @@
+ #define CONTROL_POOL_EXPAND_SIZE 16
++#ifdef GW_ROUTER
++#define CONTROL_POOL_MAX_BUFFERS 256
++#else
+ #define CONTROL_POOL_MAX_BUFFERS 4096
++#endif
+ #define CONTROL_POOL_LOW_WATERMARK 4

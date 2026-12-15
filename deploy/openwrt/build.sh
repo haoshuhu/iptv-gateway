@@ -1,0 +1,53 @@
+#!/bin/bash
+set -euo pipefail
+# Cache the extracted SDK in a Docker volume, never in the working tree.
+if [[ ! -f ".$1.ready" ]]; then
+  cp "/tree/build/sdk/$1" "./$1"
+  sha=$(awk -v name="$1" '$4==name {print $5}' /tree/deploy/openwrt/sdk.lock)
+  echo "$sha  $1" | sha256sum -c -
+  tar xf "$1" --strip-components=1
+  rm "$1"
+  touch ".$1.ready"
+fi
+export STAGING_DIR=$PWD/staging_dir
+toolchains=("$STAGING_DIR"/toolchain-*/bin/*-openwrt-linux-gcc)
+cc=${toolchains[0]}
+arch=$(basename "$STAGING_DIR"/target-*)
+arch=${arch#target-}; arch=${arch%_musl*}
+cmake -S /tree -B obj -DCMAKE_SYSTEM_NAME=Linux -DCMAKE_SYSTEM_PROCESSOR="${arch%%_*}" \
+  -DCMAKE_C_COMPILER="$cc" -DCMAKE_BUILD_TYPE=MinSizeRel -DROUTER=ON -DMEMORY_PROFILE="${MEMORY_PROFILE:-64}" \
+  -DCMAKE_C_FLAGS="-ffile-prefix-map=/tree=." -DCMAKE_EXE_LINKER_FLAGS="-static"
+cmake --build obj --target "$2" -j3
+[[ "$2" == all ]] || exit 0
+pkg=$(mktemp -d)
+trap 'rm -rf "$pkg"' EXIT
+mkdir -p "$pkg"/{CONTROL,usr/lib/iptv-gateway,etc/init.d,usr/bin,usr/share/iptv-gateway}
+for prog in iptv-gateway rtp2httpd; do
+  install -m755 "obj/$prog" "$pkg/usr/lib/iptv-gateway/$prog"
+  bin="$pkg/usr/lib/iptv-gateway/$prog"
+  "${cc%gcc}strip" "$bin"
+  file "$bin"
+  readelf -h "$bin" | grep -E 'Machine:|Data:|Class:|Flags:'
+  if readelf -d "$bin" | grep -q NEEDED; then echo 'Unexpected shared library'; exit 1; fi
+  case "$arch" in
+    mipsel*) readelf -h "$bin" | grep -q MIPS ;;
+    aarch64*) readelf -h "$bin" | grep -q AArch64 ;;
+    arm*) readelf -h "$bin" | grep -q ARM ;;
+    *) exit 2 ;;
+  esac
+done
+ln -s ../lib/iptv-gateway/iptv-gateway "$pkg/usr/bin/iptv-gateway"
+cp -R /tree/LICENSES "$pkg/usr/share/iptv-gateway/"
+install -m755 /tree/deploy/openwrt/iptv-gateway.init "$pkg/etc/init.d/iptv-gateway"
+cat > "$pkg/CONTROL/control" <<EOF
+Package: iptv-gateway
+Version: 1.0.0-1
+Architecture: $arch
+Section: net
+Priority: optional
+Maintainer: IPTV Gateway <maintainer@example.invalid>
+Description: Dual-stack IPTV gateway with private media backend
+EOF
+export SOURCE_DATE_EPOCH=1704067200
+scripts/ipkg-build "$pkg" /out
+tar -xOzf /out/iptv-gateway_1.0.0-1_*.ipk ./data.tar.gz | tar tzf -

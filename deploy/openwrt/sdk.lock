@@ -1,0 +1,4 @@
+mt7620 23.05.5 ramips/mt7620 openwrt-sdk-23.05.5-ramips-mt7620_gcc-12.3.0_musl.Linux-x86_64.tar.xz 93487c5049d6050d40bfbfb14507ef4ef1d73b523ffab97980367a438fc6a088
+mt7621 24.10.2 ramips/mt7621 openwrt-sdk-24.10.2-ramips-mt7621_gcc-13.3.0_musl.Linux-x86_64.tar.zst f21d0ae033784fe38093e3aa43250916edbb8d48fa78c10e1bb1225c38df1576
+mt7623 24.10.2 mediatek/mt7623 openwrt-sdk-24.10.2-mediatek-mt7623_gcc-13.3.0_musl_eabi.Linux-x86_64.tar.zst d7cd2b926ef4a4d169e03f5a99916f41a4aaa9340cdd5df2328dea609a33eb4c
+filogic 24.10.2 mediatek/filogic openwrt-sdk-24.10.2-mediatek-filogic_gcc-13.3.0_musl.Linux-x86_64.tar.zst df288284baa46d37cbc71812130b72617333f886f5c93c11f0548e28f0bb8309

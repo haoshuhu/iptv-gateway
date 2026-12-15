@@ -1,0 +1,41 @@
+--- a/src/stream.c
++++ b/src/stream.c
+@@ -317,6 +317,25 @@
+     rtsp_resume_upstream(ctx->rtsp);
+ }
+ 
++/* -------------------------------------------------------------------------
++ * Local patch (not upstream): ZTE ZX private framing.
++ *
++ * Some ZTE TVOD servers prefix every TS burst with an 8-byte "ZX..." header
++ * (7 * 188 bytes of MPEG-TS follow it).  Without unwrapping, the payload
++ * fails the MPEG-TS check below and is dropped as a stray datagram.
++ * ------------------------------------------------------------------------- */
++static int zte_try_strip_zx(uint8_t **payload, int *payload_len) {
++  uint8_t *p = *payload;
++  int len = *payload_len;
++  if (len >= 8 + TS_PACKET_SIZE && p[0] == 'Z' && p[1] == 'X' && p[8] == TS_SYNC_BYTE &&
++      ((len - 8) % TS_PACKET_SIZE) == 0) {
++    *payload = p + 8;
++    *payload_len = len - 8;
++    return 1;
++  }
++  return 0;
++}
++
+ int stream_process_rtp_payload(stream_context_t *ctx, buffer_ref_t *buf_ref, stream_media_origin_t origin) {
+   uint8_t *data_ptr = (uint8_t *)buf_ref->data + buf_ref->data_offset;
+   uint8_t *payload;
+@@ -334,6 +353,12 @@
+       fec_process_packet(&ctx->fec, payload, payload_len);
+     }
+     return 0;
++  }
++
++  /* Local patch: unwrap ZTE ZX framing before the MPEG-TS validation below. */
++  if (zte_try_strip_zx(&payload, &payload_len) && pkt_type == 0) {
++    buf_ref->data_offset = (size_t)(payload - (uint8_t *)buf_ref->data);
++    buf_ref->data_size = (size_t)payload_len;
+   }
+ 
+   stream_metadata_note_media(ctx, pkt_type, payload, payload_len, origin);

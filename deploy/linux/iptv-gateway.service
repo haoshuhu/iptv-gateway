@@ -1,0 +1,16 @@
+[Unit]
+Description=IPTV Gateway
+After=network.target
+
+[Service]
+Type=simple
+ExecStart=%h/.local/bin/iptv-gateway run -C %h/.config/iptv-gateway
+UMask=0077
+Restart=on-failure
+RestartPreventExitStatus=2
+RestartSec=5
+LimitNOFILE=4096
+NoNewPrivileges=true
+
+[Install]
+WantedBy=default.target

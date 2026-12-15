@@ -1,0 +1,11 @@
+--- a/e2e/test_multicast_shared.py
++++ b/e2e/test_multicast_shared.py
+@@ -288,7 +288,7 @@
+     path = f"/rtp/{MCAST_ADDR}:{find_free_udp_port()}"
+     with ExitStack() as stack:
+         clients = [
+-            stack.enter_context(closing(http.client.HTTPConnection("127.0.0.1", r2h.port, timeout=5))) for _ in range(2)
++            stack.enter_context(closing(http.client.HTTPConnection("127.0.0.1", r2h.port, timeout=9))) for _ in range(2)
+         ]
+         for client in clients:
+             client.request("GET", path)

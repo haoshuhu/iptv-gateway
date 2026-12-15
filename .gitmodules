@@ -1,0 +1,6 @@
+[submodule "third_party/rtp2httpd"]
+	path = third_party/rtp2httpd
+	url = https://github.com/stackia/rtp2httpd.git
+[submodule "third_party/zlib"]
+	path = third_party/zlib
+	url = https://github.com/madler/zlib.git

@@ -1,0 +1,589 @@
+#!/usr/bin/env python3
+"""Offline E2E suite using disposable loopback ports and an authorized test feed."""
+
+import gzip
+import http.client
+import http.server
+import json
+import os
+import signal
+import socket
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import xml.etree.ElementTree as ET
+from contextlib import contextmanager
+from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
+
+from forward import forward
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "tools"))
+from verify import get, settings
+
+PACKET = b"\x47\x1f\xff\x10" + b"\xff" * 184
+AUTH_FIELDS = (
+    "user_id", "stbid", "mac", "lan_ip", "stb_ip", "easip", "networkid",
+    "serterminalno", "des_key",
+)
+AUTH_DEFAULT = {
+    "user_id": "TEST-USER-47",
+    "stbid": "TEST-BOX-47",
+    "mac": "020000000047",
+    "lan_ip": "192.0.2.8",
+    "stb_ip": "192.0.2.18",
+    "easip": "192.0.2.80",
+    "networkid": "TEST-NET-47",
+    "serterminalno": "TEST-SERIAL-47",
+    "des_key": "TESTKEY1",
+}
+POLICY_FIELDS = {"playlist", "xmltv", "channels"}
+
+
+def wait_for(fn, seconds=12):
+    until = time.monotonic() + seconds
+    while time.monotonic() < until:
+        try:
+            val = fn()
+            if val:
+                return val
+        except (
+            OSError,
+            ValueError,
+            subprocess.CalledProcessError,
+            http.client.HTTPException,
+        ):
+            pass
+        time.sleep(0.08)
+    raise AssertionError(f"timeout waiting at line {fn.__code__.co_firstlineno}")
+
+
+class Fixture(http.server.BaseHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+
+    def do_GET(self):
+        path = urlsplit(self.path).path
+        code = 200
+        if path == "/feed":
+            self.server.n += 1
+            code = self.server.code
+            body = (
+                f'#EXTM3U\n#EXTINF:-1 tvg-id="001" tvg-name="Sample" '
+                f'tvg-logo="{base}/logo" catchup="append" group-title="Demo",Sample\n'
+                f"{base}/media?ch=7&marker=private-demo-text\n"
+            ).encode()
+        elif path == "/xml":
+            body = gzip.compress(
+                b'<tv>\n<channel id="001"><display-name>Sample</display-name><icon src="old"/></channel>\n'
+                b'<programme channel="001" start="20260101010000 +0000" stop="20260101020000 +0000"><title>Demo</title></programme>\n</tv>\n'
+            )
+            if self.server.partial:
+                body = b"<tv></tv>"
+        elif path == "/logo":
+            self.server.logo_requests += 1
+            body = b"\x89PNG\r\n\x1a\nTEST"
+        elif path == "/media":
+            self.server.params = parse_qs(urlsplit(self.path).query)
+            self.send_response(200)
+            self.send_header("Transfer-Encoding", "chunked")
+            self.end_headers()
+            try:
+                # Test a first TS packet that straddles two HTTP chunks.
+                self.wfile.write(
+                    b"1\r\n" + PACKET[:1] + b"\r\nbb\r\n" + PACKET[1:] + b"\r\n"
+                )
+                while not self.server.done.wait(0.008):
+                    self.wfile.write(b"1780\r\n" + PACKET * 32 + b"\r\n")
+            except OSError:
+                pass
+            return
+        else:
+            body = b""
+            code = 404
+        self.send_response(code)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+
+def port(family):
+    with socket.socket(family, socket.SOCK_STREAM) as s:
+        s.bind(("::1" if family == socket.AF_INET6 else "127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+def configure(exe, root, opts, private):
+    cmd = lambda op: subprocess.run(
+        [exe, op, "-C", root], capture_output=True, check=True
+    )
+    cmd("init")
+    opts.setdefault("catalogue", "custom")
+    private = dict(private or {})
+    for key in list(private):
+        if key in POLICY_FIELDS:
+            opts[key] = private.pop(key)
+    for key, value in AUTH_DEFAULT.items():
+        private.setdefault(key, value)
+    for name, changes in [("defaults.conf", opts), ("user.conf", private)]:
+        path = root / name
+        assert (path.stat().st_mode & 0o777) == 0o600
+        cfg = settings(path)
+        if name == "user.conf":
+            assert set(cfg) == set(AUTH_FIELDS)
+            assert set(changes) <= set(AUTH_FIELDS)
+        else:
+            assert set(changes) <= set(cfg)
+        cfg.update(changes)
+        path.write_text("".join(f"{k}={v}\n" for k, v in cfg.items()))
+        expected = path.read_bytes()
+        cmd("init")
+        assert path.read_bytes() == expected
+    cmd("check")
+    return cmd
+
+
+@contextmanager
+def running(exe, root, bypass=True, extra_env=None):
+    env = dict(os.environ)
+    if bypass:
+        env["GW_TEST_AUTH_BYPASS"] = "1"
+    if extra_env:
+        env.update(extra_env)
+    with (root / "service.log").open("ab") as log:
+        p = subprocess.Popen([exe, "run", "-C", root], stdout=log, stderr=log, env=env)
+        try:
+            yield p
+        finally:
+            if p.poll() is None:
+                p.terminate()
+            p.wait(timeout=12)
+            if p.returncode:
+                raise RuntimeError(f"gateway exit {p.returncode}")
+
+
+def main():
+    global base
+    exe = Path(sys.argv[1]).resolve()
+    production = Path(sys.argv[2]).resolve() if len(sys.argv) > 2 else None
+    if production:
+        assert b"GW_TEST_AUTH_BYPASS" not in production.read_bytes()
+        assert b"GW_TEST_AUTH_FAIL" not in production.read_bytes()
+        with tempfile.TemporaryDirectory(dir="/tmp") as d:
+            bare = Path(d)
+            subprocess.run([production, "init", "-C", bare], check=True, capture_output=True)
+            for op in ("check", "start"):
+                result = subprocess.run(
+                    [production, op, "-C", bare], capture_output=True
+                )
+                assert result.returncode != 0
+            visible = settings(bare / "user.conf")
+            assert list(visible) == ["user_id", "stbid", "lan_ip", "mac", "stb_ip", "serterminalno", "easip", "networkid", "des_key"]
+            assert not any(visible.values())
+            sample = (ROOT / "config/user.conf.example").read_text()
+            (bare / "user.conf").write_text(sample)
+            (bare / "user.conf").chmod(0o600)
+            result = subprocess.run([production, "check", "-C", bare], capture_output=True)
+            assert result.returncode != 0
+            assert settings(ROOT / "config/user.conf.example")["user_id"].encode() not in result.stdout + result.stderr
+            (bare / "user.conf").write_text("".join(f"{k}={AUTH_DEFAULT[k]}\n" for k in visible if k != "networkid"))
+            incomplete = subprocess.run([production, "check", "-C", bare], capture_output=True)
+            assert incomplete.returncode and "用户配置缺项".encode() in incomplete.stderr
+            cfg_path = bare / "defaults.conf"
+            stock = settings(cfg_path)
+            assert not ({"catalogue", "playlist", "xmltv", "channels", "source_retry"} & stock.keys())
+            assert stock["runtime"] == "auto" and stock["channel_numbers"] == "builtin"
+            (bare / "user.conf").write_text("".join(f"{k}={v}\n" for k, v in AUTH_DEFAULT.items()))
+            original = cfg_path.read_text()
+            for setting, valid in [
+                ("", True), ("channel_numbers=301:801", True),
+                ("channel_numbers=301:002", False),
+                ("public_base4=https://203.0.113.18:35443", True),
+                ("public_base4=https://tv.example.org:35443", True),
+                ("public_base6=https://[2001:db8::47]:35443", True),
+                ("public_base6=https://[2001:db8::47]/path", False),
+                ("public_base6=https://[2001:db8::47]:65536", False),
+                ("public_base6=https://[invalid]", False),
+                ("catalogue=tianjin\nplaylist=\nxmltv=\nchannels=\nsource_retry=900\nruntime=", True),
+                ("catalogue=custom", False), ("playlist=/tmp/feed", False),
+                ("xmltv=/tmp/guide", False), ("channels=/tmp/table", False),
+            ]:
+                cfg_path.write_text(original + "\n" + setting + "\n")
+                result = subprocess.run([production, "check", "-C", bare], capture_output=True)
+                assert (result.returncode == 0) == valid, setting
+            assert (bare / "run").is_dir()
+            print("PASS: official source only, display numbers, legacy stock defaults and runtime")
+        print("PASS: production build has no auth test switch and requires user.conf")
+    os.environ["GW_TEST_AUTH_BYPASS"] = "1"
+    http.server.ThreadingHTTPServer.request_queue_size = 256
+    with (
+        http.server.ThreadingHTTPServer(("127.0.0.1", 0), Fixture) as srv,
+        tempfile.TemporaryDirectory(dir="/tmp") as temp,
+    ):
+        srv.n = 0
+        srv.logo_requests = 0
+        srv.code = 200
+        srv.partial = False
+        srv.done = threading.Event()
+        base = f"http://127.0.0.1:{srv.server_port}"
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        root = Path(temp)
+        v4, v6 = port(socket.AF_INET), port(socket.AF_INET6)
+        cmd = configure(
+            exe,
+            root,
+            dict(
+                port4=v4,
+                port6=v6,
+                refresh=3,
+                net_retry=2,
+                operator_retry=4,
+                epg_retry=2,
+                clients=80,
+            ),
+            dict(playlist=base + "/feed", xmltv=base + "/xml"),
+        )
+
+        def health():
+            return json.loads(get("127.0.0.1", v4, "/health"))
+
+        info = root / "user.conf"
+        clean = info.read_text()
+        profile = {
+            "user_id": "LOCAL-READER-47",
+            "stbid": "LOCAL-BOX-47",
+            "mac": "020000000047",
+            "lan_ip": "192.0.2.47",
+            "stb_ip": "192.0.2.48",
+            "easip": "192.0.2.80",
+            "networkid": "LOCAL-NET-47",
+            "serterminalno": "LOCAL-SERIAL-47",
+            "des_key": "LOCALKEY",
+        }
+
+        def fill_profile(values):
+            info.write_text(
+                "".join(
+                    k + "=" + values.get(k, v) + "\n"
+                    for line in clean.splitlines()
+                    for k, v in [line.split("=", 1)]
+                )
+            )
+
+        for key, invalid in [
+            ("mac", "00-00:00-00-00-00"),
+            ("stb_ip", "bad-address"),
+            ("lan_ip", "999.0.0.1"),
+            ("user_id", "x" * 129),
+            ("stbid", "invalid value"),
+        ]:
+            fill_profile({key: invalid})
+            result = subprocess.run([exe, "check", "-C", root], capture_output=True)
+            assert (
+                result.returncode
+                and invalid.encode() not in result.stdout + result.stderr
+            )
+        info.write_text(clean + "user_id=DUPLICATE-TEST\n")
+        result = subprocess.run([exe, "check", "-C", root], capture_output=True)
+        assert result.returncode and b"DUPLICATE-TEST" not in result.stdout + result.stderr
+        for field in (
+            "auth_replay",
+            "user_token",
+            "sid",
+            "cookie_path",
+            "access_token",
+        ):
+            info.write_text(clean + field + "=invalid-test-marker\n")
+            result = subprocess.run([exe, "check", "-C", root], capture_output=True)
+            assert (
+                result.returncode
+                and b"invalid-test-marker" not in result.stdout + result.stderr
+            )
+        fill_profile(profile)
+        checked = cmd("check")
+        assert "挑战鉴权字段格式检查通过" in checked.stdout.decode()
+        assert all(
+            v.encode() not in checked.stdout + checked.stderr for v in profile.values()
+        )
+
+        with running(exe, root) as p:
+            wait_for(lambda: health()["ok"])
+            assert health()["image_count"] == 0
+            assert health()["archive_status"] == "listed"
+            for url in ("/health", "/playlist.m3u", "/epgiptv.xml"):
+                data = get("127.0.0.1", v4, url)
+                assert all(value.encode() not in data for value in profile.values())
+            print("PASS: challenge profile validates without disclosure")
+            subprocess.run(
+                [
+                    sys.executable,
+                    "-B",
+                    ROOT / "tools/verify.py",
+                    "-C",
+                    root,
+                    "--full",
+                    "--expected",
+                    "1",
+                    "--catchup",
+                    "1",
+                ],
+                check=True,
+            )
+            assert srv.logo_requests == 1 and health()["logo_ready"] == 1
+            assert health()["image_count"] == 1 and not list(
+                (root / "run").glob("*.img")
+            )
+            get("127.0.0.1", v4, "/tv?ch=7&b=broken", expect=400)
+            get("127.0.0.1", v4, "/tv?ch=8", expect=404)
+            wait_for(lambda: not health()["active"])
+            clients = []
+            try:
+                for n in (1, 8, 32, 64, 80):
+                    while len(clients) < n:
+                        c = http.client.HTTPConnection("127.0.0.1", v4, timeout=10)
+                        c.request("GET", "/tv?ch=7")
+                        r = c.getresponse()
+                        assert r.status == 200 and r.read(188) == PACKET
+                        clients.append((c, r))
+                    assert health()["active"] == n
+                get("127.0.0.1", v4, "/tv?ch=7", expect=503)
+                print("PASS: 1, 8, 32, 64, 80 held streams, 81st rejected")
+            finally:
+                for c, r in clients:
+                    r.close()
+                    c.close()
+            wait_for(lambda: not health()["active"])
+            last = srv.n
+            wait_for(lambda: srv.n > last, 7)
+            print("PASS: refresh without viewer traffic")
+            srv.code = 403
+            srv.partial = True
+            cmd("refresh")
+            wait_for(lambda: health()["source_error"] == 403 and health()["epg_fail"])
+            assert health()["archive_status"] == "rejected"
+            assert health()["epg_progs"] == 1 and health()["channels"] == 1
+            n = srv.n
+            for _ in range(20):
+                health()
+            assert srv.n == n
+            srv.code = 200
+            srv.partial = False
+            wait_for(lambda: not health()["source_error"] and not health()["epg_fail"])
+            assert json.loads(cmd("status").stdout)["ok"]
+            print("PASS: failed refresh keeps last catalog and guide, retries recover")
+            sock = root / "run/media.sock"
+            old = sock.stat().st_ino
+            if sys.platform == "darwin":
+                out = subprocess.check_output(["pgrep", "-P", str(p.pid)]).split()
+                assert len(out) == 1
+                os.kill(int(out[0]), signal.SIGTERM)
+                wait_for(lambda: sock.stat().st_ino != old and health()["media_up"])
+                print("PASS: private media backend restart")
+            cmd("stop")
+            p.wait(timeout=10)
+        srv.code = 503
+        with running(exe, root):
+            wait_for(lambda: health()["source_error"] == 503 and health()["media_up"])
+            assert health()["ok"] and health()["epg_progs"] == 1
+            assert health()["archive_status"] == "source_error"
+        srv.code = 200
+        private = root / "defaults.conf"
+        default = private.read_text()
+        for bad in [
+            "https://x.invalid/path",
+            "https://x.invalid:65536",
+            "https://a@b.invalid",
+            "http://demo.invalid",
+            "https://demo.invalid?x=y",
+        ]:
+            private.write_text(default + "public_base4=" + bad + "\n")
+            assert subprocess.run(
+                [exe, "check", "-C", root], capture_output=True
+            ).returncode
+        with (
+            forward(root, 4, v4) as (base4, check4),
+            forward(root, 6, v6) as (base6, check6),
+        ):
+            private.write_text(
+                default + f"public_base4={base4}\npublic_base6={base6}\n"
+            )
+            cmd("check")
+            with running(exe, root):
+                wait_for(lambda: json.loads(cmd("status").stdout)["ok"])
+                subprocess.run(
+                    [
+                        sys.executable,
+                        "-B",
+                        ROOT / "tools/verify.py",
+                        "-C",
+                        root,
+                        "--full",
+                        "--expected",
+                        "1",
+                        "--catchup",
+                        "1",
+                    ],
+                    check=True,
+                )
+                token = (root / "viewer.token").read_text().strip()
+                check4(token, PACKET)
+                check6(token, PACKET)
+                print(
+                    "PASS: IPv4 and IPv6 loopback TLS proxies with distinct DNS names and mapped ports"
+                )
+        private.write_text(default.replace("logo_mode=cache", "logo_mode=direct"))
+        before = srv.logo_requests
+        with running(exe, root):
+            wait_for(lambda: health()["ok"])
+            m3u = get("127.0.0.1", v4, "/playlist.m3u").decode()
+            assert f'tvg-logo="{base}/logo"' in m3u
+            guide = ET.fromstring(get("127.0.0.1", v4, "/epgiptv.xml"))
+            assert guide.find("channel/icon").get("src") == base + "/logo"
+            get("127.0.0.1", v4, "/logo/7", expect=404)
+            assert not health()["image_bytes"] and before == srv.logo_requests
+            subprocess.run(
+                [
+                    sys.executable,
+                    "-B",
+                    ROOT / "tools/verify.py",
+                    "-C",
+                    root,
+                    "--expected-logos",
+                    "1",
+                ],
+                check=True,
+            )
+            assert before == srv.logo_requests
+            print("PASS: direct logo URLs, no gateway download or cache")
+        # The retired setting must be rejected, never silently treated as cache.
+        private.write_text(default.replace("logo_mode=cache", "logo_mode=proxy"))
+        invalid_mode = subprocess.run([exe, "check", "-C", root], capture_output=True)
+        assert invalid_mode.returncode and b"logo_mode" in invalid_mode.stderr
+        private.write_text(default)
+        print("PASS: only cache and direct logo modes accepted")
+        # A fresh profile with no old gateway, no cached guide, and no multicast.
+        demo = root / "standalone"
+        demo.mkdir()
+        tool = [sys.executable, "-B", ROOT / "tools/channels.py"]
+        (demo / "source.tsv").write_text("7\tDemo\tmissing\t1\tAlias\t\t\tGroup\t001\n")
+        (demo / "logos.tsv").write_text("7\ticon.png\t1\tDemo\n")
+        manifest = demo / "base.private.json"
+        subprocess.run(
+            tool
+            + [
+                "import",
+                "--channels",
+                demo / "source.tsv",
+                "--logos",
+                demo / "logos.tsv",
+                "--output",
+                manifest,
+            ],
+            check=True,
+        )
+        subprocess.run(
+            tool + ["build", manifest, "--expected", "1", "--out-dir", demo], check=True
+        )
+        assert (demo / "channels.tsv").read_bytes() == (
+            demo / "source.tsv"
+        ).read_bytes()
+        assert (demo / "logo-map.tsv").read_bytes() == (demo / "logos.tsv").read_bytes()
+        assert (demo / "channels.tsv").stat().st_mode & 0o777 == 0o600
+        (demo / "input.m3u").write_text(
+            f'#EXTM3U\n#EXTINF:-1 tvg-id="001" catchup="append",Demo\n{base}/media?ch=7\n'
+        )
+        configure(
+            exe,
+            demo,
+            dict(
+                port4=v4,
+                port6=v6,
+                channels=demo / "channels.tsv",
+                epg_days_back=0,
+                epg_days_ahead=0,
+            ),
+            dict(
+                playlist=demo / "input.m3u",
+                xmltv=base + "/xml",
+            ),
+        )
+        with running(exe, demo):
+            wait_for(lambda: health()["ok"])
+            assert b"Demo" in get("127.0.0.1", v4, "/playlist.m3u")
+            assert get("127.0.0.1", v4, "/tv?ch=7", 188) == PACKET
+            assert srv.params["d"] == ["3600"] and len(srv.params["b"][0]) == 14
+            assert (
+                get("127.0.0.1", v4, "/tv?ch=7&b=20260101120000&d=900", 188) == PACKET
+            )
+            assert srv.params["e"] == ["20260101121500"]
+            print("PASS: standalone catalogue, XMLTV and fallback playback")
+        before = [settings(demo / name) for name in ("defaults.conf", "user.conf")]
+        profile_bytes = (demo / "user.conf").read_bytes()
+        demo.chmod(0o700)
+        subprocess.run(
+            [sys.executable, "-B", ROOT / "tools/migrate.py", "--exe", exe, "-C", demo],
+            check=True,
+        )
+        assert before == [
+            settings(demo / name) for name in ("defaults.conf", "user.conf")
+        ]
+        assert (demo / "user.conf").read_bytes() == profile_bytes
+        assert len(list(demo.glob("backup-*/user.conf"))) == 1
+        original_feed = (demo / "input.m3u").read_text()
+        (demo / "input.m3u").write_text(original_feed.replace(' catchup="append"', ""))
+        with running(exe, demo):
+            wait_for(lambda: health()["archive_status"] == "unmatched")
+            assert not health()["catchup"]
+        (demo / "input.m3u").write_text(original_feed)
+        for _ in range(2):
+            subprocess.run([exe, "start", "-C", demo], check=True)
+            try:
+                wait_for(lambda: health()["ok"])
+            finally:
+                subprocess.run([exe, "stop", "-C", demo], check=True)
+        print("PASS: profile migration and immediate restart")
+        gate = root / "gate"
+        gate.mkdir()
+        g4, g6 = port(socket.AF_INET), port(socket.AF_INET6)
+        configure(
+            exe, gate, dict(port4=g4, port6=g6, catalogue="tianjin"), {}
+        )
+        no_bypass = dict(os.environ)
+        no_bypass.pop("GW_TEST_AUTH_BYPASS", None)
+        no_bypass["GW_TEST_AUTH_FAIL"] = "reject"
+        subprocess.run([exe, "start", "-C", gate], env=no_bypass, check=True)
+        try:
+            wait_for(
+                lambda: json.loads(
+                    subprocess.run(
+                        [exe, "status", "-C", gate],
+                        env=no_bypass,
+                        capture_output=True,
+                        check=True,
+                    ).stdout
+                )["auth"]
+                == "rejected"
+            )
+            for family, pn in [(socket.AF_INET, g4), (socket.AF_INET6, g6)]:
+                with socket.socket(family) as s:
+                    s.settimeout(0.3)
+                    assert s.connect_ex(("127.0.0.1" if family == socket.AF_INET else "::1", pn)) != 0
+            print("PASS: rejected challenge keeps both player ports closed")
+        finally:
+            subprocess.run([exe, "stop", "-C", gate], env=no_bypass, check=True)
+        srv.done.set()
+        srv.shutdown()
+        logs = (root / "service.log").read_text()
+        assert (
+            (root / "viewer.token").read_text().strip() not in logs
+            and "private-demo-text" not in logs
+        )
+        assert all(v not in logs for v in profile.values())
+        print("PASS: cold cache recovery, service stop and private log check")
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,15 @@
+--- a/src/utils.c
++++ b/src/utils.c
+@@ -256,6 +256,12 @@
+     return body_written;
+   }
+ 
++  /* The gateway never needs upstream request details in either log sink. */
++  if (strchr(message, '?') || strstr(message, "://") || strstr(message, "Authorization:") ||
++      strstr(message, "Cookie:") || strstr(message, "/rtsp/") || strstr(message, "/rtp/")) {
++    body_written = snprintf(message + prefix_len, avail, "[request details omitted]");
++  }
++
+   /* Clamp on truncation: vsnprintf returns the length it *would* have written. */
+   body_len = ((size_t)body_written >= avail) ? avail - 1 : (size_t)body_written;
+ 

@@ -1,0 +1,266 @@
+"""Offline memory regression for a 64 MiB container, not a hardware benchmark."""
+
+import gzip
+import http.client
+import http.server
+import json
+import re
+import socketserver
+import struct
+import sys
+import tempfile
+import threading
+import time
+from pathlib import Path
+
+from auth_protocol import Portal
+from integration import PACKET, configure, get, running, settings, wait_for
+
+HOST = "127.0.0.1"
+RUN = Path("/tmp/iptv-gateway")
+CG = Path("/sys/fs/cgroup")
+IMAGE = b"\x89PNG\r\n\x1a\n" + bytes(12770)
+
+
+class Pictures(http.server.BaseHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+
+    def do_GET(self):
+        self.send_response(200)
+        self.send_header("Content-Length", str(len(IMAGE)))
+        self.end_headers()
+        self.wfile.write(IMAGE)
+
+
+class Stream(socketserver.StreamRequestHandler):
+    def handle(self):
+        try:
+            while line := self.rfile.readline():
+                method = line.split()[0]
+                headers = http.client.parse_headers(self.rfile)
+                body = b""
+                extra = "Session: 12345\r\n"
+                if method == b"DESCRIBE":
+                    body = b"v=0\r\no=- 1 1 IN IP4 127.0.0.1\r\ns=Demo\r\nt=0 0\r\na=control:*\r\nm=video 0 RTP/AVP 33\r\na=rtpmap:33 MP2T/90000\r\na=control:trackID=0\r\n"
+                    extra = "Content-Type: application/sdp\r\n"
+                if method == b"SETUP":
+                    extra += "Transport: RTP/AVP/TCP;unicast;interleaved=0-1\r\n"
+                if method == b"OPTIONS":
+                    extra = "Public: OPTIONS, DESCRIBE, SETUP, PLAY, TEARDOWN\r\n"
+                self.wfile.write(
+                    (
+                        f"RTSP/1.0 200 OK\r\nCSeq: {headers['CSeq']}\r\n"
+                        + extra
+                        + f"Content-Length: {len(body)}\r\n\r\n"
+                    ).encode()
+                    + body
+                )
+                if method == b"PLAY":
+                    frame = b"$" + struct.pack("!BH", 0, 7 * 188) + PACKET * 7
+                    while True:
+                        self.wfile.write(frame)
+                        time.sleep(0.001)
+        except OSError:
+            pass
+
+
+def process_pss(pid, proc=Path("/proc")):
+    """Follow parent PIDs, including media workers, irrespective of comm truncation."""
+    children = {}
+    for status in proc.glob("[0-9]*/status"):
+        try:
+            parent = int(re.search(r"^PPid:\s+(\d+)", status.read_text(), re.M)[1])
+        except (FileNotFoundError, ProcessLookupError):
+            continue
+        children.setdefault(parent, []).append(int(status.parent.name))
+    pending = [pid]
+    seen = set()
+    main = descendants = 0
+    while pending:
+        current = pending.pop()
+        if current in seen:
+            continue
+        seen.add(current)
+        pending.extend(children.get(current, []))
+        try:
+            rollup = (proc / str(current) / "smaps_rollup").read_text()
+        except (FileNotFoundError, ProcessLookupError):
+            if current == pid:
+                raise
+            continue  # A short-lived worker exited during the scan.
+        kib = int(re.search(r"^Pss:\s+(\d+)", rollup, re.M)[1])
+        if current == pid:
+            main = kib
+        else:
+            descendants += kib
+    if not main or not descendants:
+        raise RuntimeError("gateway or media PSS missing")
+    return main, descendants
+
+
+def sample(pid):
+    main, descendants = process_pss(pid)
+    pss = main + descendants
+    tmp = 0
+    for f in RUN.glob("*"):
+        try:
+            tmp += f.stat().st_blocks // 2
+        except FileNotFoundError:
+            pass
+    sock = (
+        int(re.search(r"^sock (\d+)", (CG / "memory.stat").read_text(), re.M)[1])
+        // 1024
+    )
+    return (
+        pss,
+        tmp,
+        sock,
+        pss + tmp + sock,
+        int((CG / "memory.current").read_text()) // 1024,
+        main,
+        descendants,
+    )
+
+
+def exercise(root, rtsp, logos):
+    feed = root / "feed"
+    guide = root / "xml.gz"
+    with feed.open("w") as m, gzip.open(guide, "wt") as g:
+        m.write("#EXTM3U\n")
+        g.write("<tv>\n")
+        for i in range(1, 119):
+            m.write(
+                f'#EXTINF:-1 tvg-id="{i}" tvg-chno="{i}" tvg-logo="http://{HOST}:{logos}/{i % 116}",Demo{i}\nrtsp://{HOST}:{rtsp}/stream/{i}\n'
+            )
+            g.write(
+                f'<channel id="{i}"><display-name>Demo{i}</display-name></channel>\n'
+            )
+        for i in range(56426):
+            g.write(
+                f'<programme channel="{1 + i % 118}" start="{i:014d} +0800"><title>Demo {i}</title></programme>\n'
+            )
+        g.write("</tv>\n")
+    cmd = configure(
+        Path(sys.argv[1]), root, {}, dict(playlist=str(feed), xmltv=str(guide))
+    )
+    cfg = settings(root / "defaults.conf")
+    assert [
+        int(cfg[k])
+        for k in ("clients", "buffers", "epg_days_back", "epg_days_ahead", "logo_max_bytes")
+    ] == [2, 1024, 7, 1, 524288]
+    port = int(cfg["port4"])
+    logo_budget = int(cfg["logo_max_bytes"])
+
+    def health():
+        return json.loads(get(HOST, port, "/health"))
+
+    stop = threading.Event()
+    counts = [0, 0]
+
+    def client(idx):
+        c = http.client.HTTPConnection(HOST, port, timeout=5)
+        try:
+            c.request("GET", f"/tv?ch={idx + 1}")
+            r = c.getresponse()
+            assert r.status == 200, r.status
+            while not stop.is_set():
+                chunk = r.read(188 * 70)
+                assert chunk == PACKET * 70
+                counts[idx] += len(chunk)
+        finally:
+            c.close()
+
+    samples = []
+
+    errors = []
+
+    def monitor():
+        try:
+            while not stop.wait(0.025):
+                samples.append(sample(gateway.pid))
+        except Exception as exc:
+            errors.append(exc)
+
+    portal = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Portal)
+    portal.token_calls = portal.auth_calls = portal.login_calls = portal.tvod_calls = 0
+    threading.Thread(target=portal.serve_forever, daemon=True).start()
+    auth_env = {
+        "GW_TEST_AUTH_PORTAL": f"127.0.0.1:{portal.server_port}",
+        "GW_TEST_AUTH_EPG": f"127.0.0.1:{portal.server_port}",
+        "GW_TEST_AUTH_CHECK_SECONDS": "3600",
+        "GW_TEST_AUTH_ROTATE_SECONDS": "21600",
+    }
+    try:
+      with running(Path(sys.argv[1]), root, bypass=False, extra_env=auth_env) as gateway:
+        wait_for(lambda: health()["ok"])
+        assert health()["epg_progs"] == 56426
+        threads = [
+            threading.Thread(target=client, args=(i,), daemon=True) for i in range(2)
+        ] + [threading.Thread(target=monitor, daemon=True)]
+        for t in threads:
+            t.start()
+        try:
+            wait_for(lambda: min(counts) > 188000)
+            get(HOST, port, "/tv?ch=3", expect=503)
+            for _ in range(3):
+                last = (RUN / "guide.gz").stat().st_ino
+                cmd("refresh")
+                for i in range(1, 119):
+                    assert get(HOST, port, f"/logo/{i}") == IMAGE
+                    time.sleep(0.01)
+                wait_for(lambda: (RUN / "guide.gz").stat().st_ino != last)
+                h = health()
+                assert h["image_count"] > 0
+                assert h["image_bytes"] <= logo_budget
+                assert h["image_count"] <= logo_budget // len(IMAGE)
+                assert h["active"] == 2 and h["ok"] and not h["epg_fail"]
+            if errors:
+                raise errors[0]
+            assert all(t.is_alive() for t in threads) and min(counts) > 2000000
+        finally:
+            stop.set()
+            for t in threads:
+                t.join(6)
+        if errors:
+            raise errors[0]
+        assert len(samples) > 40
+        assert portal.login_calls >= 1 and portal.tvod_calls >= 1
+        peaks = list(map(max, zip(*samples)))
+        print(
+            "KiB peaks [application PSS, runtime files, cgroup socket, combined estimate, cgroup including fixture, main, children]",
+            peaks,
+            flush=True,
+        )
+        assert 0 < peaks[0] and peaks[3] < 24 * 1024
+        print(
+            "PASS RTSP bytes",
+            counts,
+            "images",
+            h["image_bytes"],
+            "samples",
+            len(samples),
+            "refreshes 3",
+        )
+    finally:
+        portal.shutdown()
+        portal.server_close()
+
+
+if __name__ == "__main__":
+    assert int((CG / "memory.max").read_text()) == 64 * 1024**2
+    with (
+        tempfile.TemporaryDirectory(dir="/tmp") as d,
+        socketserver.ThreadingTCPServer((HOST, 0), Stream) as media,
+        http.server.ThreadingHTTPServer((HOST, 0), Pictures) as pictures,
+    ):
+        media.daemon_threads = True
+        for server in (media, pictures):
+            threading.Thread(target=server.serve_forever, daemon=True).start()
+        try:
+            exercise(Path(d), media.server_address[1], pictures.server_address[1])
+        except Exception:
+            log = Path(d) / "service.log"
+            if log.exists():
+                print(log.read_text()[-1200:])
+            raise

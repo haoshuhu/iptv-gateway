@@ -1,0 +1,84 @@
+#include "gw.h"
+static unsigned generation;
+void request_refresh(void) {
+  pthread_mutex_lock(&mu);
+  generation++;
+  pthread_mutex_unlock(&mu);
+}
+int source_delay(int code) {
+  if (code == 200)
+    return cfg.refresh;
+  return code == 401 || code == 403 ? cfg.operator_retry : cfg.net_retry;
+}
+time_t next_epg(time_t now) {
+  struct tm t;
+  localtime_r(&now, &t);
+  t.tm_hour = cfg.epg_hour;
+  t.tm_min = cfg.epg_minute;
+  t.tm_sec = 0;
+  time_t due = mktime(&t);
+  if (due <= now) {
+    t.tm_mday++;
+    due = mktime(&t);
+  }
+  return due;
+}
+// Separate clocks: an unavailable guide never blocks catalogue or logo
+// maintenance.
+void *scheduler(void *arg) {
+  bool guide = arg != NULL;
+  time_t due = 0;
+  unsigned handled = 0;
+  bool first = true;
+  if (guide) {
+    pthread_mutex_lock(&mu);
+    time_t saved = state.epg_at;
+    pthread_mutex_unlock(&mu);
+    if (saved)
+      due = next_epg(saved);
+  }
+  while (!stopping) {
+    pthread_mutex_lock(&mu);
+    unsigned requested = generation;
+    int count = state.channels;
+    bool wait_source =
+        first && builtin_mode() && !state.source_fail && !state.synced;
+    pthread_mutex_unlock(&mu);
+    if (guide && (!count || wait_source)) {
+      sleep(1);
+      continue;
+    }
+    time_t now = time(NULL);
+    if (due <= now || handled != requested) {
+      first = false;
+      handled = requested;
+      pthread_mutex_lock(&mu);
+      if (guide)
+        state.epg_busy = 1;
+      else
+        state.source_busy = 1;
+      pthread_mutex_unlock(&mu);
+      if (guide) {
+        int rc = guide_build();
+        pthread_mutex_lock(&mu);
+        state.epg_busy = 0;
+        state.epg_fail = rc ? state.epg_fail + 1 : 0;
+        pthread_mutex_unlock(&mu);
+        due = rc ? time(NULL) + cfg.epg_retry : next_epg(time(NULL));
+        note(rc ? "guide refresh failed, keeping last snapshot"
+                : "guide published");
+      } else {
+        int status = build_catalog(false);
+        pthread_mutex_lock(&mu);
+        state.source_busy = 0;
+        state.source_fail = status == 200 ? 0 : status;
+        pthread_mutex_unlock(&mu);
+        due = time(NULL) + source_delay(status);
+        note(status == 200 ? "playlist refreshed"
+                           : "playlist unavailable, keeping last snapshot");
+      }
+    }
+    sleep(1);
+  }
+  return NULL;
+}

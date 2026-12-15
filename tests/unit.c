@@ -1,0 +1,114 @@
+#include "archive/auth.h"
+#include "platform/platform.h"
+#undef NDEBUG
+#include <assert.h>
+int main(void) {
+  setenv("TZ", "LOC-8", 1);
+  tzset();
+  cfg.network = 0xc0000200;
+  cfg.mask = 0xffffff00;
+  assert(allowed("", false, 0x7f000001));
+  assert(allowed("", false, 0xc0000247));
+  assert(!allowed("", false, 0xc0000347));
+  strcpy(cfg.public_base4, "https://tv.example.org:35443");
+  assert(!allowed("", false, 0x7f000001));
+  *cfg.public_base4 = 0;
+  cfg.min_duration = 60;
+  cfg.max_duration = 21600;
+  cfg.default_duration = 3600;
+  cfg.fallback_offset = 7200;
+  cfg.refresh = 21600;
+  assert(auth_des_selftest());
+  cfg.operator_retry = 900;
+  cfg.net_retry = 60;
+  cfg.epg_hour = 4;
+  cfg.epg_minute = 30;
+  struct tm tm = {.tm_year = 126, .tm_mon = 0, .tm_mday = 2, .tm_hour = 1};
+  time_t now = mktime(&tm);
+  assert(next_epg(now) - now == 12600);
+  assert(next_epg(now + 12600) == now + 12600 + 86400);
+  assert(source_delay(200) == 21600 && source_delay(403) == 900 &&
+         source_delay(401) == 900 && source_delay(502) == 60);
+  Channel ch = {.archive = "http://localhost/replay?id=1"};
+  char u[4096];
+  assert(stream_url(&ch, "", u, sizeof u, now) == 200);
+  assert(strstr(u, "&b=20260101230000&e=20260102000000&d=3600"));
+  assert(stream_url(&ch, "b=20260101120000&d=2", u, sizeof u, now) == 200 &&
+         strstr(u, "&e=20260101120100&d=60"));
+  assert(stream_url(&ch, "b=20260101120000&d=30000", u, sizeof u, now) == 200 &&
+         strstr(u, "&e=20260101180000&d=21600"));
+  assert(stream_url(&ch, "b=20260101120000&e=20260101121500&d=3", u, sizeof u,
+                    now) == 200 &&
+         strstr(u, "&d=900"));
+  assert(stream_url(&ch, "b=20260230120000", u, sizeof u, now) == 400);
+  assert(stream_url(&ch, "b=20260101120000&e=20250101120000", u, sizeof u,
+                    now) == 400);
+  const char *invalid[] = {"301:002",   "301:801,301:802", "301:000",
+                           "301:7",     "301:800,",        "301:801,302:801",
+                           "70001:999", "301:a88"};
+  for (size_t i = 0; i < sizeof invalid / sizeof invalid[0]; i++) {
+    strcpy(cfg.channel_numbers, invalid[i]);
+    assert(configure_numbers() != 0);
+  }
+  strcpy(cfg.channel_numbers, "301:002,302:001");
+  assert(!configure_numbers());
+  Catalog *list = calloc(1, sizeof *list);
+  assert(list);
+  list->refs = 1;
+  assert(!platform_catalog(list, NULL, false) && list->n == 118);
+  const Channel *one = &list->row[0];
+  assert(!strcmp(one->number, "002") && !strcmp(one->id, "001"));
+  assert(!strcmp(list->row[1].number, "001") &&
+         !strcmp(list->row[1].id, "002"));
+  // Changing tvg-chno must not break XMLTV association or the platform URL.
+  FILE *playlist = tmpfile();
+  assert(playlist);
+  strcpy(cfg.host4, "127.0.0.1");
+  cfg.port4 = 31090;
+  catalog = list;
+  playlist_get(fileno(playlist), false);
+  catalog = NULL;
+  rewind(playlist);
+  char first[4096];
+  size_t n = fread(first, 1, sizeof first - 1, playlist);
+  first[n] = 0;
+  fclose(playlist);
+  assert(strstr(first, "tvg-id=\"001\" tvg-chno=\"002\""));
+  assert(strstr(first, "/tv?ch=301\n"));
+  strcpy(cfg.channel_numbers, "builtin");
+  assert(!configure_numbers());
+  char data[1024];
+  fmt(data, sizeof data,
+      "{\"channnelInfo\":{\"%s\":{\"channelId\":\"guide7\",\"picUrl\":{"
+      "\"type58\":\"demo.png\"}},\"9001\":{\"channelId\":\"extra\"}}}",
+      one->no);
+  assert(parse_index(list, data, strlen(data)) == 1);
+  assert(!strcmp(one->epgid, "guide7") && !strcmp(one->logo, "demo.png"));
+  assert(parse_index(list, data, strlen(data) - 3) < 0);
+  Channel items[] = {{.no = "301",
+                      .live = "http://localhost/unused",
+                      .archive = "http://localhost/media?ch=301"},
+                     {.no = "9001", .archive = "http://localhost/unknown"}};
+  Catalog feed = {.n = 2, .row = items};
+  Catalog *combined = calloc(1, sizeof *combined);
+  assert(combined && !platform_catalog(combined, &feed, false));
+  combined->refs = 1;
+  const Channel *matched = lookup(combined, "301");
+  assert(matched && matched->archive && matched->live);
+  assert(!strcmp(matched->number, "001"));
+  assert(!strcmp(matched->live, one->live) && !strcmp(matched->id, one->id));
+  assert(!lookup(combined, "9001") && combined->n == list->n);
+  assert(stream_url(matched, "b=20261214190000&e=20261214193000", u, sizeof u,
+                    now) == 200);
+  assert(!strcmp(u, "http://localhost/"
+                    "media?ch=301&b=20261214190000&e=20261214193000&d=1800"));
+  assert(stream_url(lookup(combined, "302"), "b=20261214190000", u, sizeof u,
+                    now) == 404);
+  catalog_release(combined);
+  catalog_release(list);
+  puts("PASS: optional archive mapping preserves built-in live sources");
+  puts("PASS: 118 built-in stations, metadata refresh, malformed index "
+       "rejected");
+  puts(
+      "PASS: scheduler, midnight fallback, explicit times and duration bounds");
+}
