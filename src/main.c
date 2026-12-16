@@ -128,7 +128,7 @@ int main(int argc, char **argv) {
     if (init_config(path))
       return 1;
     printf("配置目录：%s\n", path);
-    printf("请填写本机 user.conf 的九项资料，再执行 check。\n");
+    printf("请用 iptv-provision 抓包生成或填写本机 user.conf 的十一项资料，再执行 check。\n");
     printf("播放器访问令牌保存在本机 %s/viewer.token，权限 0600。\n", path);
     return 0;
   }

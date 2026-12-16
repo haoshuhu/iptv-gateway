@@ -4,7 +4,7 @@
 
 网关运行在能接入天津联通 IPTV 业务网络的电脑或路由器上。主程序负责核对开通资格、整理频道、节目单和台标、处理回看，随包的 rtp2httpd 负责接收组播和 RTSP 视频。播放器通过 IPv4 或 IPv6 访问网关。
 
-**这个程序必须使用已开通iptv权限的用户的授权配置信息,授权信息获取说明请阅读本项目技术文档3.2.1,本项目不提供任何真实用户信息,避免误用,仅供授权用户个人学习技术探索使用。** 仓库里的 `config/user.conf.example` 是一套可以读格式、但不能登录任何真实账号的假数据。没有填好本机 `user.conf`，`check` 会失败；首次挑战登录成功前，两个播放端口不会打开。仓库、编译产物、安装包和文档都不保存真实资料。
+**这个程序必须使用已开通iptv权限的用户的授权配置信息。授权信息是随设备和固件变化的资料，不能从本项目的假样本推导；字段和获取方式见技术文档第三章，由 `iptv-provision` 从本户首次鉴权抓包生成。本项目不提供任何真实用户信息，避免误用，仅供授权用户个人学习技术探索使用。** 仓库里的 `config/user.conf.example` 是一套可以读格式、但不能登录任何真实账号的假数据。没有填好本机 `user.conf`，`check` 会失败；首次挑战登录成功前，两个播放端口不会打开。仓库、编译产物、安装包和文档都不保存真实资料。
 
 [技术说明](docs/IPTV-TECH-SHARE.md) · [实测结果](docs/IPTV-TECH-SHARE.md#第四部分-实际测到了什么) · [应用策略参考](config/defaults.conf) · [公开假数据样本](config/user.conf.example) · [上游补丁](third_party/patches/rtp2httpd/)
 
@@ -56,7 +56,9 @@ GW="$PWD/dist/$(uname -s | tr A-Z a-z | sed 's/darwin/macos/')-$(uname -m | sed 
 
 ### 填写本户挑战资料
 
-请按本户获授权的机顶盒抓包填写上表对应目录中的 `user.conf`。九项分别为 `user_id`、`stbid`、`lan_ip`、`mac`、`stb_ip`、`serterminalno`、`easip`、`networkid` 和 `des_key`。家庭网段是 192.168.18.x，模板中的机顶盒地址示例为 192.168.18.10。公开模板是假数据，初始化后各项为空。
+用本机的 `iptv-provision` 工具（GitHub 仓库 `haoshuhu/iptv-provision`）读取本户已授权机顶盒的首次鉴权请求，直接生成上表对应目录中的 `user.conf`。十一项为 `user_id`、`stbid`、`stbtype`、`stb_ua`、`lan_ip`、`mac`、`stb_ip`、`serterminalno`、`easip`、`networkid` 和 `des_key`。其中 `stbtype` 是取挑战和门户激活请求里的机顶盒型号；`stb_ua` 是抓包请求头里的完整 User-Agent，取挑战、登录、回看取址和 rtp2httpd 的 RTSP 请求都会使用。家庭网段是 192.168.18.x，模板中的机顶盒地址示例为 192.168.18.10。公开模板是假数据，初始化后各项为空。
+
+旧版九项配置没有型号和 UA，会被本版本拒绝；换机或升级后不能继续沿用旧文件。程序不再内置某台机型的型号或 UA，抓包得到什么就发送什么。
 
 挑战、随机数、Authenticator 和 SID 由程序处理，各配置项的用途和代码位置见[技术文档的用户资料说明](docs/IPTV-TECH-SHARE.md#36-用户到底要填哪些资料这些资料在哪一步使用)。
 
@@ -66,9 +68,9 @@ GW="$PWD/dist/$(uname -s | tr A-Z a-z | sed 's/darwin/macos/')-$(uname -m | sed 
    - `user_id` 或 `des_key` 填错，平台会报「账号不存在或密码错误」。
    - `stbid` 必须与平台绑定的设备一致，填错会报「绑定序列号错误」。
 2. **请使用本户的 `user_id`、`des_key` 和 `stbid`。** 不同用户的 `des_key` 和 `stbid` 不同。即使知道自己的账号，也不要修改 `user_id` 试探相邻账号。
-3. **其余六项也必须按本户抓包结果原样填写。** 本轮测试中，`lan_ip`、`mac`、`stb_ip`、`easip`、`networkid` 和 `serterminalno` 改动后仍可通过 EPG 鉴权。后续业务、审计和兼容性仍可能用到这些字段，请如实填写。
+3. **其余资料也必须来自同一台机顶盒的同一次抓包。** 较早测试中，`lan_ip`、`mac`、`stb_ip`、`easip`、`networkid` 和 `serterminalno` 改动后仍可通过 EPG 鉴权；这不能推广到 `stbtype` 和 `stb_ua`，平台会校验 User-Agent。型号和 UA 由抓包工具提取，协议固定字段由工具核对，不要从旧配置或别的机型照抄。
 4. **`des_key` 就是业务密码。** 私有配置目录权限设为 `0700`，`user.conf` 文件权限设为 `0600`。请勿转发或上传真实配置，也不要把它贴到截图或聊天记录里。
-5. **一份 `user.conf` 只对应一个授权账号。** 更换用户时，重新获取该户已授权机顶盒的抓包资料并填写，避免沿用上一户的配置。
+5. **一份 `user.conf` 只对应一个授权账号和一台设备。** 更换用户或机顶盒时，重新获取该设备的首次鉴权抓包资料并生成配置。
 
 macOS 和 Linux 使用默认目录时，填写完成后运行以下命令。OpenWrt 的命令见技术说明的[路由器安装步骤](docs/IPTV-TECH-SHARE.md#openwrt-路由器)。
 
@@ -204,7 +206,7 @@ git submodule status
 | 路径                                                             | 用途                            |
 | -------------------------------------------------------------- | ----------------------------- |
 | `config/defaults.conf`                                         | 公共运行策略及各档默认值。编译时嵌入，初始化时生成实际配置 |
-| `config/user.conf.example`                                     | 九项用户资料的虚构示例和填写注释              |
+| `config/user.conf.example`                                     | 十一项用户资料的虚构示例和填写注释             |
 | `deploy/linux/iptv-gateway.service`                            | Linux 的 systemd 用户服务          |
 | `deploy/macos/service.py`                                      | 安装和管理 macOS LaunchAgent       |
 | `deploy/openwrt/build.sh`                                      | 在 SDK 中交叉编译、核对 ELF 架构并制作 IPK  |
@@ -228,7 +230,6 @@ git submodule status
 | `tools/docs.py`             | 更新配置对照表、代码行号并检查 Markdown     |
 | `tools/embed.py`            | 生成默认配置及空白用户资料的 C 头文件         |
 | `tools/get-sdk.sh`          | 下载并校验目标 OpenWrt SDK          |
-| `tools/import-stbauth.py`   | 把指定本地来源的九项现有资料写入仓库外的私有配置     |
 | `tools/linux.sh`            | 在对应架构的容器中编译和测试 Linux 成品      |
 | `tools/media-test.sh`       | 启动第三方媒体组件与本项目补丁的回归测试         |
 | `tools/migrate.py`          | 检查、备份并更新已停止实例的本地配置           |
@@ -261,10 +262,10 @@ git submodule status
 
 | 成品目录                          | 安装包文件                                               |
 | ----------------------------- | --------------------------------------------------- |
-| `dist/openwrt-mt7620-64mib/`  | `iptv-gateway_1.0.0-1_mipsel_24kc.ipk`              |
-| `dist/openwrt-mt7621-64mib/`  | `iptv-gateway_1.0.0-1_mipsel_24kc.ipk`              |
-| `dist/openwrt-mt7623-64mib/`  | `iptv-gateway_1.0.0-1_arm_cortex-a7+neon-vfpv4.ipk` |
-| `dist/openwrt-filogic-64mib/` | `iptv-gateway_1.0.0-1_aarch64_cortex-a53.ipk`       |
+| `dist/openwrt-mt7620-64mib/`  | `iptv-gateway_1.1.0-1_mipsel_24kc.ipk`              |
+| `dist/openwrt-mt7621-64mib/`  | `iptv-gateway_1.1.0-1_mipsel_24kc.ipk`              |
+| `dist/openwrt-mt7623-64mib/`  | `iptv-gateway_1.1.0-1_arm_cortex-a7+neon-vfpv4.ipk` |
+| `dist/openwrt-filogic-64mib/` | `iptv-gateway_1.1.0-1_aarch64_cortex-a53.ipk`       |
 
 每个桌面目录中的 `bin/iptv-gateway` 是主程序，`bin/rtp2httpd` 是配套媒体程序，运行时两者应留在同一目录。`share/iptv-gateway/LICENSES/rtp2httpd.txt` 和 `share/iptv-gateway/LICENSES/zlib.txt` 随桌面成品附带各自的第三方许可。每个 OpenWrt 成品目录有一个 IPK，内含这两个程序、procd 启动脚本、命令入口和许可。`dist/SHA256SUMS` 列出两个桌面程序及各 IPK 的摘要，可在 `dist` 中执行 `shasum -a 256 -c SHA256SUMS`。
 

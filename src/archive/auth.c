@@ -6,8 +6,6 @@
 
 #define SID_LEN 32
 #define MAX_BODY (256 * 1024)
-#define UA_STB "Mozilla/5.0 (Linux; Android 4.4.2; B860AV2.1 U Build/KOT49H) " \
-               "(ztebw,1.0.1,ZTE,blink,7105)AppleWebKit/537.36 (KHTML, like Gecko) Chrome Safari/537.36"
 #define AUTH_EPG_HOST "10.2.36.20"
 #define AUTH_EPG_PORT 33200
 #define AUTH_PORTAL_HOST "61.240.8.81"
@@ -659,6 +657,21 @@ static void escape_time(const char *in, char *out, size_t cap)
     out[o] = 0;
 }
 
+static int stb_ua_header(char *out, size_t cap)
+{
+    int n = snprintf(out, cap, "User-Agent: %s\r\n", cfg.stb_ua);
+    return n < 0 || (size_t)n >= cap ? -1 : 0;
+}
+
+static int stb_platform_headers(char *out, size_t cap)
+{
+    int n = snprintf(out, cap,
+                     "User-Agent: %s\r\nReferer: http://10.3.6.14:4000/pub/resources/"
+                     "broadcast-720/live/index.html\r\n",
+                     cfg.stb_ua);
+    return n < 0 || (size_t)n >= cap ? -1 : 0;
+}
+
 static int tvod_check(const char *sid)
 {
     if (!sid_ok(sid))
@@ -681,9 +694,8 @@ static int tvod_check(const char *sid)
              "/iptvepg/frame1030/TVOD_URLS.jsp?channelNum=1&startTime=%s&endTime=%s",
              q1, q2);
     char hdr[1024];
-    snprintf(hdr, sizeof(hdr),
-             "User-Agent: %s\r\nReferer: http://10.3.6.14:4000/pub/resources/"
-             "broadcast-720/live/index.html\r\n", UA_STB);
+    if (stb_platform_headers(hdr, sizeof(hdr)) != 0)
+        return -1;
     struct resp r;
     if (http_req(auth_epg_host, auth_epg_port, "GET", path, hdr, sid, NULL, &r) != 0) {
         last_net_error = 1;
@@ -711,6 +723,11 @@ static int finish_login(const char *first_url, const char *first_body,
     char *body = strdup(first_body);
     if (!body)
         return -1;
+    char uah[600];
+    if (stb_ua_header(uah, sizeof(uah)) != 0) {
+        free(body);
+        return -1;
+    }
     form_value(first_body, "UserID", uid, ucap);
     form_value(first_body, "UserID", uid, ucap);
     for (int hop = 0; hop < 4; hop++) {
@@ -724,7 +741,7 @@ static int finish_login(const char *first_url, const char *first_body,
         if (parse_url(abs, host, sizeof(host), &port, path, sizeof(path)) != 0)
             break;
         struct resp r;
-        if (http_req(host, port, "GET", path, NULL, cookie, NULL, &r) != 0) {
+        if (http_req(host, port, "GET", path, uah, cookie, NULL, &r) != 0) {
             last_net_error = 1;
             resp_free(&r);
             free(body);
@@ -755,22 +772,31 @@ static int finish_login(const char *first_url, const char *first_body,
     snprintf(easip, sizeof(easip), "%s", cfg.easip);
     char networkid[32];
     snprintf(networkid, sizeof(networkid), "%s", cfg.networkid);
-    char etok[128], euid[128], estb[128], eeas[64], enet[64], estbtype[64];
+    char etok[384], euid[384], estb[384], eeas[96], enet[96],
+        estbtype[384];
     url_encode(token, etok, sizeof(etok));
     url_encode(uid, euid, sizeof(euid));
     url_encode(cfg.stbid, estb, sizeof(estb));
     url_encode(easip, eeas, sizeof(eeas));
     url_encode(networkid, enet, sizeof(enet));
-    url_encode("B860AV2.1 U", estbtype, sizeof(estbtype));
-    char form[2048];
-    snprintf(form, sizeof(form),
-             "UserToken=%s&UserID=%s&STBID=%s&stbinfo=&prmid=&easip=%s"
-             "&networkid=%s&stbtype=%s&drmsupplier=",
-             etok, euid, estb, eeas, enet, estbtype);
-    char hdr[1024];
-    snprintf(hdr, sizeof(hdr),
-             "Content-Type: application/x-www-form-urlencoded\r\nReferer: %s\r\n",
-             url);
+    url_encode(cfg.stbtype, estbtype, sizeof(estbtype));
+    char form[4096];
+    int form_len =
+        snprintf(form, sizeof(form),
+                 "UserToken=%s&UserID=%s&STBID=%s&stbinfo=&prmid=&easip=%s"
+                 "&networkid=%s&stbtype=%s&drmsupplier=",
+                 etok, euid, estb, eeas, enet, estbtype);
+    char hdr[4096];
+    int hdr_len =
+        snprintf(hdr, sizeof(hdr),
+                 "Content-Type: application/x-www-form-urlencoded\r\n"
+                 "Referer: %s\r\n%s",
+                 url, uah);
+    if (form_len < 0 || (size_t)form_len >= sizeof(form) || hdr_len < 0 ||
+        (size_t)hdr_len >= sizeof(hdr)) {
+        free(body);
+        return -1;
+    }
     struct resp r;
     if (http_req(host, port, "POST", "/iptvepg/function/funcportalauth.jsp",
                  hdr, cookie, form, &r) != 0) {
@@ -794,17 +820,20 @@ static int finish_login(const char *first_url, const char *first_body,
 static int try_auth_dynamic(char *sid, size_t scap)
 {
     last_net_error = 0;
-    char ue_uid[128], ue_stb[128], ue_type[128];
+    char ue_uid[384], ue_stb[384], ue_type[384];
     url_encode(cfg.user_id, ue_uid, sizeof(ue_uid));
     url_encode(cfg.stbid, ue_stb, sizeof(ue_stb));
-    url_encode("B860AV2.1 U", ue_type, sizeof(ue_type));
-    char gpath[1024];
-    snprintf(gpath, sizeof(gpath),
-             "/iptvepg/platform/getencrypttoken.jsp?UserID=%s&Action=Login"
-             "&TerminalFlag=1&TerminalOsType=0&STBID=%s&stbtype=%s",
-             ue_uid, ue_stb, ue_type);
-    char ghdr[1024];
-    snprintf(ghdr, sizeof(ghdr), "User-Agent: %s\r\n", UA_STB);
+    url_encode(cfg.stbtype, ue_type, sizeof(ue_type));
+    char gpath[2048];
+    int gpath_len =
+        snprintf(gpath, sizeof(gpath),
+                 "/iptvepg/platform/getencrypttoken.jsp?UserID=%s&Action=Login"
+                 "&TerminalFlag=1&TerminalOsType=0&STBID=%s&stbtype=%s",
+                 ue_uid, ue_stb, ue_type);
+    char ghdr[600];
+    if (gpath_len < 0 || (size_t)gpath_len >= sizeof(gpath) ||
+        stb_ua_header(ghdr, sizeof(ghdr)) != 0)
+        return -1;
     struct resp gr;
     if (http_req(auth_portal_host, auth_portal_port, "GET", gpath, ghdr,
                  NULL, NULL, &gr) != 0) {
@@ -834,7 +863,7 @@ static int try_auth_dynamic(char *sid, size_t scap)
     des_ecb_pkcs7_hex(key, (const unsigned char *)payload, strlen(payload),
                       authenticator, sizeof(authenticator));
 
-    char apath[512], ref[2048], body[2048], ahdr[2048];
+    char apath[512], ref[4096], body[2048], ahdr[8192];
     snprintf(apath, sizeof(apath),
              "/iptvepg/platform/auth.jsp?easip=%s&ipVersion=4&networkid=%s"
              "&serterminalno=%s", cfg.easip, cfg.networkid, cfg.serterminalno);
@@ -842,10 +871,13 @@ static int try_auth_dynamic(char *sid, size_t scap)
              auth_portal_port, gpath);
     snprintf(body, sizeof(body), "UserID=%s&Authenticator=%s&StbIP=%s",
              cfg.user_id, authenticator, cfg.stb_ip);
-    snprintf(ahdr, sizeof(ahdr),
-             "Content-Type: application/x-www-form-urlencoded\r\n"
-             "User-Agent: %s\r\nReferer: %s\r\nOrigin: http://%s:%d\r\n",
-             UA_STB, ref, auth_portal_host, auth_portal_port);
+    int ahdr_len =
+        snprintf(ahdr, sizeof(ahdr),
+                 "Content-Type: application/x-www-form-urlencoded\r\n"
+                 "User-Agent: %s\r\nReferer: %s\r\nOrigin: http://%s:%d\r\n",
+                 cfg.stb_ua, ref, auth_portal_host, auth_portal_port);
+    if (ahdr_len < 0 || (size_t)ahdr_len >= sizeof(ahdr))
+        return -1;
     struct resp ar;
     if (http_req(auth_epg_host, auth_epg_port, "POST", apath, ahdr, NULL, body,
                  &ar) != 0) {
@@ -1196,9 +1228,10 @@ int auth_platform_get(const char *path, char *out, size_t outcap, size_t *outlen
     if (auth_cookie(sid, sizeof(sid)) != 0)
         return -3;
     char hdr[1024];
-    snprintf(hdr, sizeof(hdr),
-             "User-Agent: %s\r\nReferer: http://10.3.6.14:4000/pub/resources/"
-             "broadcast-720/live/index.html\r\n", UA_STB);
+    if (stb_platform_headers(hdr, sizeof(hdr)) != 0) {
+        memset(sid, 0, sizeof(sid));
+        return -1;
+    }
     struct resp r;
     int rc = http_req(auth_epg_host, auth_epg_port, "GET", path, hdr, sid, NULL, &r);
     memset(sid, 0, sizeof(sid));

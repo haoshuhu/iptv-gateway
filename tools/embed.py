@@ -21,9 +21,12 @@ for line in example.splitlines():
         raise SystemExit("user.conf.example must have one non-empty synthetic value per field")
     fields[name] = value
 
-required = {"user_id", "stbid", "lan_ip", "mac", "stb_ip", "serterminalno", "easip", "networkid", "des_key"}
+required = {
+    "user_id", "stbid", "stbtype", "stb_ua", "lan_ip", "mac", "stb_ip",
+    "serterminalno", "easip", "networkid", "des_key",
+}
 if set(fields) != required:
-    raise SystemExit("The user-facing template must contain exactly nine fields")
+    raise SystemExit("The user-facing template must contain exactly eleven fields")
 
 template_lines = []
 for line in example.splitlines():

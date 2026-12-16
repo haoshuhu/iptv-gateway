@@ -107,6 +107,8 @@ def config():
         "log_level": "src/common/common.c@note",
         "user_id": "src/config/config.c@parse",
         "stbid": "src/config/config.c@parse",
+        "stbtype": "src/archive/auth.c@try_auth_dynamic",
+        "stb_ua": "src/archive/auth.c@stb_ua_header",
         "mac": "src/config/config.c@parse",
         "lan_ip": "src/config/config.c@parse",
         "stb_ip": "src/config/config.c@parse",
@@ -124,11 +126,13 @@ def config():
         "logo_mode": "台标",
         "epg_hour": "节目表",
         "fallback_offset": "回看时间与日志",
-        "user_id": "私有资料的本地检查",
+        "user_id": "私有资料与设备资料",
     }
     roles = {
         "user_id": "区分哪一户开通了电视业务。",
         "stbid": "区分哪一台设备在使用业务。",
+        "stbtype": "取挑战和门户激活请求中的型号原值；不参与加密签名。",
+        "stb_ua": "抓包请求头中的完整 User-Agent，用于平台 HTTP 和 RTSP 请求；不参与加密签名。",
         "mac": "用来标识设备的网卡。",
         "lan_ip": "设备在家里网络中的地址。",
         "stb_ip": "不参与加密签名。按抓包中登录表单的 StbIP 如实填写。",
@@ -143,7 +147,7 @@ def config():
         lines.append(f"#### {file}")
         if not public:
             lines.append("")
-            lines.append("这九项初始化时留空。点左列查看虚构示例，按第三章说明填写本户资料。")
+            lines.append("这十一项初始化时留空。点左列查看虚构示例，按第三章说明填写本户资料。")
         overrides = {}
         desc = cost = ""
         for n, line in enumerate((ROOT / file).read_text().splitlines(), 1):

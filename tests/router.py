@@ -14,7 +14,7 @@ import time
 from pathlib import Path
 
 from auth_protocol import Portal
-from integration import PACKET, configure, get, running, settings, wait_for
+from integration import AUTH_DEFAULT, PACKET, configure, get, running, settings, wait_for
 
 HOST = "127.0.0.1"
 RUN = Path("/tmp/iptv-gateway")
@@ -39,6 +39,9 @@ class Stream(socketserver.StreamRequestHandler):
             while line := self.rfile.readline():
                 method = line.split()[0]
                 headers = http.client.parse_headers(self.rfile)
+                user_agent = headers.get("User-Agent")
+                if user_agent:
+                    self.server.seen_user_agents.add(user_agent)
                 body = b""
                 extra = "Session: 12345\r\n"
                 if method == b"DESCRIBE":
@@ -184,6 +187,7 @@ def exercise(root, rtsp, logos):
 
     portal = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Portal)
     portal.token_calls = portal.auth_calls = portal.login_calls = portal.tvod_calls = 0
+    portal.redirect_calls = 0
     threading.Thread(target=portal.serve_forever, daemon=True).start()
     auth_env = {
         "GW_TEST_AUTH_PORTAL": f"127.0.0.1:{portal.server_port}",
@@ -255,10 +259,12 @@ if __name__ == "__main__":
         http.server.ThreadingHTTPServer((HOST, 0), Pictures) as pictures,
     ):
         media.daemon_threads = True
+        media.seen_user_agents = set()
         for server in (media, pictures):
             threading.Thread(target=server.serve_forever, daemon=True).start()
         try:
             exercise(Path(d), media.server_address[1], pictures.server_address[1])
+            assert media.seen_user_agents == {AUTH_DEFAULT["stb_ua"]}
         except Exception:
             log = Path(d) / "service.log"
             if log.exists():

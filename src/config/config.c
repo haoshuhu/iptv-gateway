@@ -71,10 +71,11 @@ int init_config(const char *dir) {
              : 0;
 }
 
-/* Every field in user.conf is used by the challenge-login exchange.  Values
- * are checked and kept only in memory.  No credential or identifier is sent
- * to a health endpoint, playlist, guide or log. */
-enum record_type { RECORD_ID, RECORD_MAC, RECORD_IPV4 };
+/* Every field in user.conf is used by the challenge-login exchange or by the
+ * device requests that follow it.  Values are checked and kept only in
+ * memory.  No credential or identifier is sent to a health endpoint,
+ * playlist, guide or log. */
+enum record_type { RECORD_ID, RECORD_MAC, RECORD_IPV4, RECORD_MODEL, RECORD_UA };
 static const struct {
   const char *name;
   enum record_type type;
@@ -83,6 +84,7 @@ static const struct {
     {"mac", RECORD_MAC},      {"lan_ip", RECORD_IPV4},
     {"stb_ip", RECORD_IPV4},  {"easip", RECORD_IPV4},
     {"networkid", RECORD_ID}, {"serterminalno", RECORD_ID},
+    {"stbtype", RECORD_MODEL}, {"stb_ua", RECORD_UA},
 };
 static bool valid_record(enum record_type type, const char *s) {
   if (!*s)
@@ -97,6 +99,15 @@ static bool valid_record(enum record_type type, const char *s) {
       return false;
     for (size_t i = 0; i < n; i++)
       if (n == 17 && i % 3 == 2 ? s[i] != s[2] : !isxdigit((unsigned char)s[i]))
+        return false;
+    return true;
+  }
+  if (type == RECORD_MODEL || type == RECORD_UA) {
+    size_t n = strlen(s);
+    if (n > (type == RECORD_MODEL ? 127 : 511))
+      return false;
+    for (const unsigned char *p = (const unsigned char *)s; *p; p++)
+      if (*p < 0x20 || *p > 0x7e)
         return false;
     return true;
   }
@@ -156,6 +167,8 @@ static int parse(char *text, bool personal) {
         SET_FIELD(5, easip)
         SET_FIELD(6, networkid)
         SET_FIELD(7, serterminalno)
+        SET_FIELD(8, stbtype)
+        SET_FIELD(9, stb_ua)
 #undef SET_FIELD
       }
       goto bad;
@@ -197,24 +210,25 @@ static int parse(char *text, bool personal) {
     return -1;
   }
   if (personal) {
-    if (seen[0] && seen[1] && seen[2] && seen[3] &&
-        (!seen[4] || !seen[5] || !seen[6] || !seen[7] || !seen_key)) {
-      fprintf(stderr, "用户配置缺项。请按 user.conf.example 填齐本户九项资料。\n");
+    bool missing = !seen_key;
+    for (size_t i = 0; i < sizeof records / sizeof records[0]; i++)
+      if (!seen[i])
+        missing = true;
+    if (missing) {
+      fprintf(stderr,
+              "用户配置缺项。请按 user.conf.example 填齐本户十一项资料，"
+              "或使用 iptv-provision 从首次鉴权抓包生成。\n");
       return -1;
     }
+    const char *values[] = {
+        cfg.user_id, cfg.stbid, cfg.mac, cfg.lan_ip, cfg.stb_ip, cfg.easip,
+        cfg.networkid, cfg.serterminalno, cfg.stbtype, cfg.stb_ua,
+    };
     for (size_t i = 0; i < sizeof records / sizeof records[0]; i++)
-      if (!seen[i] ||
-          !valid_record(records[i].type, i == 0   ? cfg.user_id
-                                         : i == 1 ? cfg.stbid
-                                         : i == 2 ? cfg.mac
-                                         : i == 3 ? cfg.lan_ip
-                                         : i == 4 ? cfg.stb_ip
-                                         : i == 5 ? cfg.easip
-                                         : i == 6 ? cfg.networkid
-                                                  : cfg.serterminalno))
+      if (!valid_record(records[i].type, values[i])) {
+        fprintf(stderr, "用户配置的 %s 字段无效。\n", records[i].name);
         return -1;
-    if (!seen_key)
-      return -1;
+      }
   }
   return 0;
 }

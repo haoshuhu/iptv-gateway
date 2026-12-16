@@ -26,12 +26,14 @@ from verify import get, settings
 
 PACKET = b"\x47\x1f\xff\x10" + b"\xff" * 184
 AUTH_FIELDS = (
-    "user_id", "stbid", "mac", "lan_ip", "stb_ip", "easip", "networkid",
-    "serterminalno", "des_key",
+    "user_id", "stbid", "stbtype", "stb_ua", "mac", "lan_ip", "stb_ip",
+    "easip", "networkid", "serterminalno", "des_key",
 )
 AUTH_DEFAULT = {
     "user_id": "TEST-USER-47",
     "stbid": "TEST-BOX-47",
+    "stbtype": "TEST-BOX 47",
+    "stb_ua": "TestTV/1.0 (Linux; Android 7.1; TEST-BOX 47 Build/TEST) TestBrowser/1.0",
     "mac": "020000000047",
     "lan_ip": "192.0.2.8",
     "stb_ip": "192.0.2.18",
@@ -181,7 +183,10 @@ def main():
                 )
                 assert result.returncode != 0
             visible = settings(bare / "user.conf")
-            assert list(visible) == ["user_id", "stbid", "lan_ip", "mac", "stb_ip", "serterminalno", "easip", "networkid", "des_key"]
+            assert list(visible) == [
+                "user_id", "stbid", "stbtype", "stb_ua", "lan_ip", "mac",
+                "stb_ip", "serterminalno", "easip", "networkid", "des_key",
+            ]
             assert not any(visible.values())
             sample = (ROOT / "config/user.conf.example").read_text()
             (bare / "user.conf").write_text(sample)
@@ -192,6 +197,17 @@ def main():
             (bare / "user.conf").write_text("".join(f"{k}={AUTH_DEFAULT[k]}\n" for k in visible if k != "networkid"))
             incomplete = subprocess.run([production, "check", "-C", bare], capture_output=True)
             assert incomplete.returncode and "用户配置缺项".encode() in incomplete.stderr
+            (bare / "user.conf").write_text(
+                "".join(
+                    f"{k}={AUTH_DEFAULT[k]}\n"
+                    for k in AUTH_FIELDS
+                    if k not in {"stbtype", "stb_ua"}
+                )
+            )
+            old_profile = subprocess.run(
+                [production, "check", "-C", bare], capture_output=True
+            )
+            assert old_profile.returncode and "用户配置缺项".encode() in old_profile.stderr
             cfg_path = bare / "defaults.conf"
             stock = settings(cfg_path)
             assert not ({"catalogue", "playlist", "xmltv", "channels", "source_retry"} & stock.keys())
@@ -255,6 +271,8 @@ def main():
         profile = {
             "user_id": "LOCAL-READER-47",
             "stbid": "LOCAL-BOX-47",
+            "stbtype": "LOCAL-BOX 47",
+            "stb_ua": "LocalTV/1.0 (Linux; Android 7.1; LOCAL-BOX 47 Build/LOCAL) LocalBrowser/1.0",
             "mac": "020000000047",
             "lan_ip": "192.0.2.47",
             "stb_ip": "192.0.2.48",
@@ -279,6 +297,9 @@ def main():
             ("lan_ip", "999.0.0.1"),
             ("user_id", "x" * 129),
             ("stbid", "invalid value"),
+            ("stbtype", "bad\tmodel"),
+            ("stb_ua", "LocalTV/1.0\r\nInjected: marker"),
+            ("stb_ua", "x" * 512),
         ]:
             fill_profile({key: invalid})
             result = subprocess.run([exe, "check", "-C", root], capture_output=True)

@@ -18,9 +18,9 @@ int start_media(void) {
   fprintf(f,
           "[global]\nverbosity = %d\nmaxclients = %d\nworkers = "
           "%d\nbuffer-pool-max-size = %d\nudp-rcvbuf-size = "
-          "%d\n[bind]\n%s\n[services]\n",
+          "%d\nrtsp-user-agent = %s\n[bind]\n%s\n[services]\n",
           cfg.log_level, cfg.clients, cfg.workers, cfg.buffers, cfg.recv_buffer,
-          cfg.socket);
+          cfg.stb_ua, cfg.socket);
   if (fclose(f))
     return -1;
   char *args[] = {cfg.media, "--config", file, NULL};

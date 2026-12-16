@@ -174,13 +174,11 @@
 ```http
 GET http://61.240.8.81:8082/iptvepg/platform/getencrypttoken.jsp
     ?UserID=000000000000&Action=Login&TerminalFlag=1&TerminalOsType=0
-    &STBID=CC0000000000000000000000000000AB&stbtype=B860AV2.1%20U
-User-Agent: Mozilla/5.0 (Linux; Android 4.4.2; B860AV2.1 U Build/KOT49H) \
-            (ztebw,1.0.1,ZTE,blink,7105)AppleWebKit/537.36 \
-            (KHTML, like Gecko) Chrome Safari/537.36
+    &STBID=CC0000000000000000000000000000AB&stbtype=<型号>
+User-Agent: <抓包得到的机顶盒 UA>
 ```
 
-> 平台会校验 `User-Agent`，上面是 ZTE 机顶盒的 UA（从抓包得到）；换机型时按你抓到的 UA 填。
+> 平台会校验 `User-Agent`，型号也随请求上报。两者随设备和固件变化，不是所有机顶盒通用的常量；本版本不再把它们写死在程序里，而是用抓包工具写入 `user.conf` 的 `stbtype` 和 `stb_ua`。
 
 平台返回一段 HTML，里面 JS 长这样：
 
@@ -192,7 +190,7 @@ GetAuthInfo('@@00000002<时间戳><序列>')
 
 > **这一步在干嘛**：平台说"证明你是机顶盒，先算个签名给我看"。
 
-对应代码见 [auth.c · try_auth_dynamic L794–870](../src/archive/auth.c#L794-L870)。
+对应代码见 [auth.c · try_auth_dynamic L820–902](../src/archive/auth.c#L820-L902)。
 
 #### 3.2 第二步，本地计算"签名"（Authenticator）—— 核心加密
 
@@ -259,14 +257,14 @@ print(auth)   # 256 个大写十六进制字符
 | 平台挑战 EncryToken | `@@000000020261204120000123456789`，由 `@@00000002`、`0`、时间 `261204120000` 和序列 `123456789` 拼成，共 32 个字符 |
 | 8 位随机数          | `12345678`                                                                                          |
 
-用户信息相关的9个值及注释与 [user.conf.example](../config/user.conf.example) 同步。其中用户编号/机顶盒编号/机顶盒局域网IPv4/机顶盒网卡地址/业务密钥,共5项参与签名运算,其余四项明文发送
+用户信息相关的 11 个值与注释、[user.conf.example](../config/user.conf.example) 同步。其中用户编号、机顶盒编号、机顶盒局域网 IPv4、机顶盒网卡地址和业务密钥共 5 项参与签名运算；其余 6 项明文发送或放进请求头。
 
 <!-- user-example:start -->
 
 ```ini
 # 天津联通 IPTV · 与技术说明第 3.2 节的完整算例一致，以下全部为假数据。
-# init 生成的本户 user.conf 保留注释，九项值均为空。
-# 根据本户获授权的机顶盒抓包填写九项资料。挑战、随机数、签名和会话由程序处理。
+# init 生成的本户 user.conf 保留注释，十一项值均为空。
+# 根据本户获授权的机顶盒首次鉴权抓包填写十一项资料，或用 iptv-provision 生成。
 # 请只在本机保存，目录权限 0700，文件权限 0600，切勿上传。
 
 # 【用户编号】 机顶盒业务账号编号。算例为 12 位数字 000000000000。
@@ -276,6 +274,14 @@ user_id=000000000000
 # 【机顶盒编号】 32 位十六进制设备编号。算例为 CC0000000000000000000000000000AB。
 # 开销：仅保存一个定长字符串，运行时不写闪存。
 stbid=CC0000000000000000000000000000AB
+
+# 【机顶盒型号】 取挑战和门户激活请求中上报的机型原值。按首次鉴权抓包填写，不参与加密签名；换机后必须与 UA 一起重新生成。示例为 DEMO-BOX 47。
+# 开销：仅保存一个定长字符串，运行时不写闪存。
+stbtype=DEMO-BOX 47
+
+# 【机顶盒 User-Agent】 取挑战、登录、回看和媒体请求使用的完整 UA。按首次鉴权抓包原样填写，不参与加密签名。示例为 ExampleTV/1.0 (Linux; Android 7.1; DEMO-BOX 47 Build/EXAMPLE) ExampleBrowser/1.0。
+# 开销：仅保存一个定长字符串，运行时随 HTTP 头和临时媒体配置使用。
+stb_ua=ExampleTV/1.0 (Linux; Android 7.1; DEMO-BOX 47 Build/EXAMPLE) ExampleBrowser/1.0
 
 # 【机顶盒局域网 IPv4】 算例为 192.168.18.10。这里填机顶盒自己的地址，网关电脑的地址另填 host4。
 # 开销：仅保存一个定长字符串，不修改系统网络。
@@ -332,7 +338,7 @@ des_key=13572468
 
 > **这一步在干嘛**：机顶盒本地把"挑战 + 自己的身份 + 密码"用 DES 加密成签名。平台收到后用同样规则验算，对得上就认你是正版机顶盒。**密码就是密钥**，所以这套东西不能外泄。
 
-对应代码见 [auth.c · try_auth_dynamic L794–870](../src/archive/auth.c#L794-L870)。
+对应代码见 [auth.c · try_auth_dynamic L820–902](../src/archive/auth.c#L820-L902)。
 
 ##### 3.2.1 怎么从抓包拿到密钥？（先纠正一个常见误解）
 
@@ -376,12 +382,12 @@ des_key=13572468
 
 ```http
 GET .../getencrypttoken.jsp?UserID=<12位IPTV账号>&Action=Login&TerminalFlag=1
-    &TerminalOsType=0&STBID=<32位设备号>&stbtype=B860AV2.1%20U
+    &TerminalOsType=0&STBID=<32位设备号>&stbtype=<型号>
 ```
 
 - `UserID`：**IPTV 账号**（关键，服务器据此查账号/密钥）
 - `STBID`：设备号
-- `stbtype`：机型
+- `stbtype`：机型，按本户机顶盒首次鉴权抓包填入 `user.conf`，网关会在取挑战和门户激活时上报
 - `Action/TerminalFlag/TerminalOsType`：协议固定字段
 - **没有明文密码**：密码只在本地当 DES 密钥用，从不上传。
 
@@ -414,7 +420,7 @@ X-Frame-SessionID: 0123456789ABCDEF0123456789ABCDEF
 >
 > **安全观察**：该平台对挑战新鲜度的校验较宽松（实测同一份旧 `Authenticator` 在有效期内可重复使用）。这是平台侧的一个安全弱点，也说明**业务密码属于敏感信息、每户应保持独立**。本文仅作技术记录，不提供利用方法。
 
-对应代码见 [auth.c · try_auth_dynamic L794–870](../src/archive/auth.c#L794-L870)。
+对应代码见 [auth.c · try_auth_dynamic L820–902](../src/archive/auth.c#L820-L902)。
 
 #### 3.4 第四步，完成登录链（拿 EPG 会话）
 
@@ -432,22 +438,24 @@ X-Frame-SessionID: 0123456789ABCDEF0123456789ABCDEF
 
 > **这一步在干嘛**：会员卡只是"身份"，还要在 EPG 系统里"激活"一下，回看接口才认。第 5 步 `funcportalauth.jsp` 是关键，漏了它 TVOD 会返回 200 但空内容。
 
-对应代码见 [auth.c · finish_login L703–792](../src/archive/auth.c#L703-L792)。
+对应代码见 [auth.c · finish_login L715–818](../src/archive/auth.c#L715-L818)。
 
 #### 3.5 会话（JSESSIONID）能活多久？怎么续？
 
 JSESSIONID 像平台发给终端的临时通行证，不需要用户抄进配置。网关在后台每 6 小时检查会话，每 24 小时尝试更新。更新失败时保留仍有效的会话，按网络或平台拒绝的重试间隔再试。确认会话失效后重新登录。登录、维护会话和读取回看资格都在 `iptv-gateway` 内完成。
 
-对应代码见 [auth.c · auth_worker L969–1058](../src/archive/auth.c#L969-L1058) · [auth.c · auth_start L1060–1089](../src/archive/auth.c#L1060-L1089) · [auth.c · auth_health L1177–1186](../src/archive/auth.c#L1177-L1186) · [server.c · wait_for_auth L249–267](../src/gateway/server.c#L249-L267)。
+对应代码见 [auth.c · auth_worker L1001–1090](../src/archive/auth.c#L1001-L1090) · [auth.c · auth_start L1092–1121](../src/archive/auth.c#L1092-L1121) · [auth.c · auth_health L1209–1218](../src/archive/auth.c#L1209-L1218) · [server.c · wait_for_auth L249–267](../src/gateway/server.c#L249-L267)。
 
 #### 3.6 用户到底要填哪些资料？这些资料在哪一步使用？
 
-`user.conf` 有九项。把它想成办业务时带来的资料袋，前四项是身份资料，密钥是制作封签的工具，另外四项告诉柜台这次登录属于哪个业务入口和终端。资料袋不是临时通行证，平台发回的挑战、程序生成的随机数，以及签名和会话都不需要填在这里。
+`user.conf` 有十一项。把它想成办业务时带来的资料袋：用户编号、机顶盒编号、局域网地址、网卡地址和业务密钥用来证明身份并制作封签；业务入口、终端编号、型号和 UA 告诉平台这次登录属于哪台设备和哪个业务。型号和 UA 不是所有用户通用的常量，必须和其余资料来自同一台已授权机顶盒的首次鉴权抓包。资料袋不是临时通行证，平台发回的挑战、程序生成的随机数，以及签名和会话都不需要填在这里。
 
 | 配置项           | 用在什么地方                                      | 是否参与加密签名       |
 | ------------- | ------------------------------------------- | -------------- |
 | user_id       | 业务用户编号，用于挑战请求、签名原文和登录                       | 是，写入原文         |
 | stbid         | 设备编号，用于挑战请求和签名原文                            | 是，写入原文         |
+| stbtype       | 机顶盒型号，用于取挑战和门户激活                            | 否，按抓包如实填写      |
+| stb_ua        | 完整 User-Agent，用于取挑战、登录、回看取址和 RTSP              | 否，按抓包如实填写      |
 | lan_ip        | 机顶盒在家庭 192.168.18.x 网段中的地址，示例 192.168.18.10 | 是，写入原文         |
 | mac           | 机顶盒网卡地址                                     | 是，写入原文         |
 | des_key       | 本户获授权的 8 字节业务密钥                             | 是，作为加密密钥，不写入原文 |
@@ -462,9 +470,13 @@ JSESSIONID 像平台发给终端的临时通行证，不需要用户抄进配置
    - `user_id` 或 `des_key` 填错，平台会报「账号不存在或密码错误」。
    - `stbid` 必须与平台绑定的设备一致，填错会报「绑定序列号错误」。
 2. **请使用本户的 `user_id`、`des_key` 和 `stbid`。** 不同用户的 `des_key` 和 `stbid` 不同。即使知道自己的账号，也不要修改 `user_id` 试探相邻账号。
-3. **其余六项也必须按本户抓包结果原样填写。** 本轮测试中，`lan_ip`、`mac`、`stb_ip`、`easip`、`networkid` 和 `serterminalno` 改动后仍可通过 EPG 鉴权。后续业务、审计和兼容性仍可能用到这些字段，请如实填写。
+3. **`stbtype` 和 `stb_ua` 必须来自这台机顶盒的首次鉴权抓包。** 平台会校验 User-Agent；换型号或固件后继续用旧值可能被拒绝。较早测试中，`lan_ip`、`mac`、`stb_ip`、`easip`、`networkid` 和 `serterminalno` 改动后仍可通过 EPG 鉴权；这不能推广到型号和 UA。
 4. **`des_key` 就是业务密码。** 私有配置目录权限设为 `0700`，`user.conf` 文件权限设为 `0600`。请勿转发或上传真实配置，也不要把它贴到截图或聊天记录里。
-5. **一份 `user.conf` 只对应一个授权账号。** 更换用户时，重新获取该户已授权机顶盒的抓包资料并填写，避免沿用上一户的配置。
+5. **一份 `user.conf` 只对应一个授权账号和一台设备。** 更换用户或机顶盒时，重新从该设备首次鉴权请求生成配置。旧版九项配置没有型号和 UA，本版本会拒绝使用。
+
+`TerminalFlag=1`、`TerminalOsType=0`、`Action=Login` 和 `ipVersion=4` 是当前支持流程的固定协议参数；`stbinfo`、`prmid`、`drmsupplier` 在当前验证的流程中为空，平台接受空值。它们不随住户变化，不放进 `user.conf`。抓包工具若发现这些已捕获的固定参数与当前支持值不一致，会拒绝生成配置，避免把一份无法复现的请求交给网关。
+
+回看取址和节目播放阶段，网关向平台发 HTTP 请求时继续使用 `stb_ua`；交给 rtp2httpd 接收视频后，它发出的 RTSP 请求也使用同一个 User-Agent，而不再使用媒体程序自己的名称。RTSP 地址中的一次性令牌由平台在本次播放前签发，只在内存中交给媒体进程，不写入配置、日志或公开文件。直播组播请求没有型号、账号或 UA 字段。
 
 ##### easip 和 networkid 是谁先发的？
 
@@ -472,11 +484,11 @@ JSESSIONID 像平台发给终端的临时通行证，不需要用户抄进配置
 
 后续门户激活继续使用配置中的 easip 和 networkid。这条登录链不会自动从服务器返回值替换它们。用户应从本户机顶盒的登录请求中抄录，不要等待挑战响应给出它们，也不要照抄模板中的虚构地址 203.0.113.86 和编号 1207。
 
-四项不参与签名的资料仍是登录所需的信息。它们像信封上的投递信息，不在封签里，却不能省略。stb_ip 不是 lan_ip 的另一个名字，serterminalno、easip 和 networkid 也不是同一个参数。
+六项不参与签名的资料仍是登录和播放所需的信息。它们像信封上的投递信息，不在封签里，却不能省略。stb_ip 不是 lan_ip 的另一个名字，serterminalno、easip 和 networkid 也不是同一个参数；型号与 UA 不能互相代替。
 
-对应代码见 [auth.c · try_auth_dynamic L794–870](../src/archive/auth.c#L794-L870) · [auth.c · finish_login L703–792](../src/archive/auth.c#L703-L792)。
+对应代码见 [auth.c · try_auth_dynamic L820–902](../src/archive/auth.c#L820-L902) · [auth.c · finish_login L715–818](../src/archive/auth.c#L715-L818)。
 
-对应代码见 [config.c · parse L111–220](../src/config/config.c#L111-L220)。
+对应代码见 [config.c · parse L122–234](../src/config/config.c#L122-L234)。
 
 ### 四、直播/回看流程
 
@@ -584,7 +596,7 @@ http://127.0.0.1:31090/tv?ch=301
 
 频道来源固定为天津联通官方平台。`channel_numbers` 只替换播放器的显示号，不改变平台频道编号、组播地址、节目单关联和回看身份。修改前保留配置副本，重启后重新加载播放列表。
 
-对应代码见 [tianjin.c · configure_numbers L34–63](../src/platform/tianjin.c#L34-L63) · [playlist.c · playlist_get L3–55](../src/playlist/playlist.c#L3-L55) · [config.c · parse L111–220](../src/config/config.c#L111-L220) · [migrate.py · upgrade L16–85](../tools/migrate.py#L16-L85)。
+对应代码见 [tianjin.c · configure_numbers L34–63](../src/platform/tianjin.c#L34-L63) · [playlist.c · playlist_get L3–55](../src/playlist/playlist.c#L3-L55) · [config.c · parse L122–234](../src/config/config.c#L122-L234) · [migrate.py · upgrade L16–85](../tools/migrate.py#L16-L85)。
 
 ### 五、电视里那张节目单，是谁每天排好的？
 
@@ -743,7 +755,7 @@ GW="$PWD/build/release/iptv-gateway"
 
 `init` 在选定的配置目录中补齐缺失文件。下面说明各平台默认会选哪个目录，以及系统服务如何指定目录。
 
-对应代码见 [tools/build.sh L1–17](../tools/build.sh#L1-L17) · [tools/embed.py L1–45](../tools/embed.py#L1-L45) · [CMakeLists.txt L51–90](../CMakeLists.txt#L51-L90) · [main.c · main L106–145](../src/main.c#L106-L145) · [config.c · init_config L54–72](../src/config/config.c#L54-L72)。
+对应代码见 [tools/build.sh L1–17](../tools/build.sh#L1-L17) · [tools/embed.py L1–48](../tools/embed.py#L1-L48) · [CMakeLists.txt L51–90](../CMakeLists.txt#L51-L90) · [main.c · main L106–145](../src/main.c#L106-L145) · [config.c · init_config L54–72](../src/config/config.c#L54-L72)。
 
 #### 各平台的配置存在哪里
 
@@ -757,7 +769,7 @@ GW="$PWD/build/release/iptv-gateway"
 
 OpenWrt 默认把节目单、媒体临时配置和管理套接字放在 `/tmp/iptv-gateway/`。需要维护业务资料时编辑 `/etc/iptv-gateway/user.conf`。
 
-对应代码见 [main.c · main L106–145](../src/main.c#L106-L145) · [config.c · configure L332–428](../src/config/config.c#L332-L428) · [deploy/macos/service.py L19–31](../deploy/macos/service.py#L19-L31) · [deploy/linux/iptv-gateway.service L7](../deploy/linux/iptv-gateway.service#L7) · [deploy/openwrt/iptv-gateway.init L5–12](../deploy/openwrt/iptv-gateway.init#L5-L12)。
+对应代码见 [main.c · main L106–145](../src/main.c#L106-L145) · [config.c · configure L346–442](../src/config/config.c#L346-L442) · [deploy/macos/service.py L19–31](../deploy/macos/service.py#L19-L31) · [deploy/linux/iptv-gateway.service L7](../deploy/linux/iptv-gateway.service#L7) · [deploy/openwrt/iptv-gateway.init L5–12](../deploy/openwrt/iptv-gateway.init#L5-L12)。
 
 #### 配置完成后怎么管理
 
@@ -885,7 +897,7 @@ lan=192.168.18.0/24
 
 两个地址族共用域名时，外部端口要在两边都可达。若只经 IPv6 后端回源，就配置对应的 `public_base6`。家庭公网地址变化时更新动态 DNS。共享公网 IPv4 没有入站映射时，本户只改端口转发可能仍不通。域名外面能用、屋里失败，要检查路由器回环和内网 DNS。高位端口不能代替访问控制。证书和转发示例见[快速上手](../README.md#公网访问域名和端口转发)。
 
-对应代码见 [config.c · valid_origin L252–297](../src/config/config.c#L252-L297) · [access.c · allowed L27–40](../src/auth/access.c#L27-L40) · [access.c · origin L78–121](../src/auth/access.c#L78-L121) · [config.c · valid_origin L252–297](../src/config/config.c#L252-L297) · [server.c · listener L166–195](../src/gateway/server.c#L166-L195) · [forward.py · forward L57–126](../tests/forward.py#L57-L126)。
+对应代码见 [config.c · valid_origin L266–311](../src/config/config.c#L266-L311) · [access.c · allowed L27–40](../src/auth/access.c#L27-L40) · [access.c · origin L78–121](../src/auth/access.c#L78-L121) · [config.c · valid_origin L266–311](../src/config/config.c#L266-L311) · [server.c · listener L166–195](../src/gateway/server.c#L166-L195) · [forward.py · forward L57–126](../tests/forward.py#L57-L126)。
 
 ### 八、两份配置逐项对照
 
@@ -901,7 +913,7 @@ lan=192.168.18.0/24
 
 **网关运行时的东西放在哪儿？** 填写 `runtime=auto`。桌面版在当前配置目录下建 `run`，例如 `~/.config/iptv-gateway/run`。OpenWrt 自动用 `/tmp/iptv-gateway`，只允许在内存文件系统的 `/tmp` 下建一级目录。换位置前先用原目录停止程序，多个实例要分开存放。
 
-对应代码见 [config.c · parse L111–220](../src/config/config.c#L111-L220) · [config.c · load L222–248](../src/config/config.c#L222-L248) · [config.c · load_token L306–330](../src/config/config.c#L306-L330) · [config.c · configure L332–428](../src/config/config.c#L332-L428) · [docs.py · config L56–228](../tools/docs.py#L56-L228)。
+对应代码见 [config.c · parse L122–234](../src/config/config.c#L122-L234) · [config.c · load L236–262](../src/config/config.c#L236-L262) · [config.c · load_token L320–344](../src/config/config.c#L320-L344) · [config.c · configure L346–442](../src/config/config.c#L346-L442) · [docs.py · config L56–232](../tools/docs.py#L56-L232)。
 
 #### 怎样读下面的表
 
@@ -933,7 +945,7 @@ lan=192.168.18.0/24
 | 参数与模板行 | 怎么选，影响什么 |
 |---|---|
 | [`channel_numbers` L41–43](../config/defaults.conf#L41-L43) | **遥控器显示号**  builtin 使用手抄机顶盒号表。天津卫视高清从 001 改到 801 可写 301:801。互换前两台写 301:002,302:001。冒号左边是平台号，右边是三位显示号。只改 tvg-chno，不改节目单和视频来源。 默认 `builtin`。配置最多 1023 字节，118 台的显示号表占 472 字节。播放器需支持 tvg-chno。 [tianjin.c L34–63](../src/platform/tianjin.c#L34-L63) |
-| [`runtime` L45–47](../config/defaults.conf#L45-L47) | **运行目录**  auto 让程序自动建目录。电脑放在当前配置目录下的 run，OpenWrt 放在 /tmp/iptv-gateway。指定位置可用 /tmp/iptv-test，勿用空格，多个实例要分开。 默认 `auto`。路由器只允许 /tmp 下一级独立内存目录，重启清空。刷新节目单时新旧文件短暂共存。 [config.c L332–428](../src/config/config.c#L332-L428) |
+| [`runtime` L45–47](../config/defaults.conf#L45-L47) | **运行目录**  auto 让程序自动建目录。电脑放在当前配置目录下的 run，OpenWrt 放在 /tmp/iptv-gateway。指定位置可用 /tmp/iptv-test，勿用空格，多个实例要分开。 默认 `auto`。路由器只允许 /tmp 下一级独立内存目录，重启清空。刷新节目单时新旧文件短暂共存。 [config.c L346–442](../src/config/config.c#L346-L442) |
 
 ##### 并发与缓冲
 
@@ -953,7 +965,7 @@ lan=192.168.18.0/24
 | [`timeout` L85–87](../config/defaults.conf#L85-L87) | **网络读写超时秒数**  例如 12。线路慢时可适当延长。 范围 1 至 180。 默认 `12`。不增加单次缓冲，延长慢连接持有内存的时间。 [transport.c L40–151](../src/stream/transport.c#L40-L151) |
 | [`refresh` L89–91](../config/defaults.conf#L89-L91) | **频道刷新间隔秒数**  例如 21600 等于 6 小时，无人观看也会刷新。 范围 1 至 604800。 默认 `21600`。刷新时新旧目录短暂共存，索引下载最多 1 MiB，缩短间隔增加网络和 CPU 开销。 [timer.c L28–84](../src/scheduler/timer.c#L28-L84) |
 | [`net_retry` L93–95](../config/defaults.conf#L93-L95) | **网络失败重试秒数**  例如 60，失败后等一分钟再试。鉴权时遇到网络故障也用这个间隔。 范围 1 至 86400。 默认 `60`。不额外分配常驻缓存。 [timer.c L8–12](../src/scheduler/timer.c#L8-L12) |
-| [`operator_retry` L97–99](../config/defaults.conf#L97-L99) | **挑战鉴权被拒后的重试秒数**  例如 900，运营商明确拒绝后等 15 分钟，不要频繁尝试登录。 范围 1 至 86400。 默认 `900`。失败重试只保留状态，不保存额外请求内容。 [auth.c L969–1058](../src/archive/auth.c#L969-L1058) |
+| [`operator_retry` L97–99](../config/defaults.conf#L97-L99) | **挑战鉴权被拒后的重试秒数**  例如 900，运营商明确拒绝后等 15 分钟，不要频繁尝试登录。 范围 1 至 86400。 默认 `900`。失败重试只保留状态，不保存额外请求内容。 [auth.c L1001–1090](../src/archive/auth.c#L1001-L1090) |
 
 ##### 台标
 
@@ -986,26 +998,28 @@ lan=192.168.18.0/24
 | [`default_duration` L163–165](../config/defaults.conf#L163-L165) | **默认回看时长秒数**  例如 3600 表示一小时。 范围 1 至 604800。 默认 `3600`。只改变时间参数，不预先下载视频。 [playlist.c L75–116](../src/playlist/playlist.c#L75-L116) |
 | [`min_duration` L167–169](../config/defaults.conf#L167-L169) | **最短请求时长秒数**  例如 60，限制用时长发起的回看。 范围 1 至 604800。 默认 `60`。无额外内存开销。 [playlist.c L75–116](../src/playlist/playlist.c#L75-L116) |
 | [`max_duration` L171–173](../config/defaults.conf#L171-L173) | **最长请求时长秒数**  例如 21600 表示六小时。 范围 1 至 604800。 默认 `21600`。不预分配视频空间，长时间播放持续占用一路连接。 [playlist.c L75–116](../src/playlist/playlist.c#L75-L116) |
-| [`utc_offset` L175–177](../config/defaults.conf#L175-L177) | **本地时间与 UTC 的分钟差**  天津填 480，即东八区。 范围 -720 至 840。 默认 `480`。仅调整时间换算。 [config.c L332–428](../src/config/config.c#L332-L428) |
+| [`utc_offset` L175–177](../config/defaults.conf#L175-L177) | **本地时间与 UTC 的分钟差**  天津填 480，即东八区。 范围 -720 至 840。 默认 `480`。仅调整时间换算。 [config.c L346–442](../src/config/config.c#L346-L442) |
 | [`log_level` L179–184](../config/defaults.conf#L179-L184) | **日志详细程度**  0 关闭网关事件，1 到 4 逐步提高媒体日志等级。小路由器建议 1。 范围 0 至 4。 桌面 `2`，路由器 `1` / `1` / `1`。级别越高输出越多，路由器使用系统内存日志，勿开启持久化日志。 [common.c L35–38](../src/common/common.c#L35-L38) |
 
 #### config/user.conf.example
 
-这九项初始化时留空。点左列查看虚构示例，按第三章说明填写本户资料。
+这十一项初始化时留空。点左列查看虚构示例，按第三章说明填写本户资料。
 
-##### 私有资料的本地检查
+##### 私有资料与设备资料
 
 | 参数与模板行 | 怎么选，影响什么 |
 |---|---|
-| [`user_id` L6–8](../config/user.conf.example#L6-L8) | **用户编号**　区分哪一户开通了电视业务。仅保存一个定长字符串，运行时不写闪存。 [config.c L111–220](../src/config/config.c#L111-L220) |
-| [`stbid` L10–12](../config/user.conf.example#L10-L12) | **机顶盒编号**　区分哪一台设备在使用业务。仅保存一个定长字符串，运行时不写闪存。 [config.c L111–220](../src/config/config.c#L111-L220) |
-| [`lan_ip` L14–16](../config/user.conf.example#L14-L16) | **机顶盒局域网 IPv4**　设备在家里网络中的地址。仅保存一个定长字符串，不修改系统网络。 [config.c L111–220](../src/config/config.c#L111-L220) |
-| [`mac` L18–20](../config/user.conf.example#L18-L20) | **机顶盒网卡地址**　用来标识设备的网卡。仅保存一个定长字符串，运行时不写闪存。 [config.c L111–220](../src/config/config.c#L111-L220) |
-| [`stb_ip` L22–24](../config/user.conf.example#L22-L24) | **机顶盒业务 IPv4**　不参与加密签名。按抓包中登录表单的 StbIP 如实填写。仅保存一个定长字符串，不修改设备网卡或系统路由。 [config.c L111–220](../src/config/config.c#L111-L220) |
-| [`serterminalno` L26–28](../config/user.conf.example#L26-L28) | **业务终端编号**　不参与加密签名。按抓包中的 serterminalno 如实填写，示例 105 不应照抄。仅保存一个定长字符串，运行时不写闪存。 [config.c L111–220](../src/config/config.c#L111-L220) |
-| [`easip` L30–32](../config/user.conf.example#L30-L32) | **业务入口 IPv4**　不参与加密签名。按抓包中登录请求地址的 easip 如实填写。仅保存一个定长字符串，不修改设备网卡或系统路由。 [config.c L111–220](../src/config/config.c#L111-L220) |
-| [`networkid` L34–36](../config/user.conf.example#L34-L36) | **业务网络编号**　不参与加密签名。按抓包中登录请求地址的 networkid 如实填写。仅保存一个定长字符串，运行时不写闪存。 [config.c L111–220](../src/config/config.c#L111-L220) |
-| [`des_key` L38–40](../config/user.conf.example#L38-L40) | **业务密钥**　用于本次身份核验，应由授权人员保管。保存一个定长字符串，运行时不写闪存。不要上传真实密钥。 [config.c L111–220](../src/config/config.c#L111-L220) |
+| [`user_id` L6–8](../config/user.conf.example#L6-L8) | **用户编号**　区分哪一户开通了电视业务。仅保存一个定长字符串，运行时不写闪存。 [config.c L122–234](../src/config/config.c#L122-L234) |
+| [`stbid` L10–12](../config/user.conf.example#L10-L12) | **机顶盒编号**　区分哪一台设备在使用业务。仅保存一个定长字符串，运行时不写闪存。 [config.c L122–234](../src/config/config.c#L122-L234) |
+| [`stbtype` L14–16](../config/user.conf.example#L14-L16) | **机顶盒型号**　取挑战和门户激活请求中的型号原值；不参与加密签名。仅保存一个定长字符串，运行时不写闪存。 [auth.c L820–902](../src/archive/auth.c#L820-L902) |
+| [`stb_ua` L18–20](../config/user.conf.example#L18-L20) | **机顶盒 User-Agent**　抓包请求头中的完整 User-Agent，用于平台 HTTP 和 RTSP 请求；不参与加密签名。仅保存一个定长字符串，运行时随 HTTP 头和临时媒体配置使用。 [auth.c L660–664](../src/archive/auth.c#L660-L664) |
+| [`lan_ip` L22–24](../config/user.conf.example#L22-L24) | **机顶盒局域网 IPv4**　设备在家里网络中的地址。仅保存一个定长字符串，不修改系统网络。 [config.c L122–234](../src/config/config.c#L122-L234) |
+| [`mac` L26–28](../config/user.conf.example#L26-L28) | **机顶盒网卡地址**　用来标识设备的网卡。仅保存一个定长字符串，运行时不写闪存。 [config.c L122–234](../src/config/config.c#L122-L234) |
+| [`stb_ip` L30–32](../config/user.conf.example#L30-L32) | **机顶盒业务 IPv4**　不参与加密签名。按抓包中登录表单的 StbIP 如实填写。仅保存一个定长字符串，不修改设备网卡或系统路由。 [config.c L122–234](../src/config/config.c#L122-L234) |
+| [`serterminalno` L34–36](../config/user.conf.example#L34-L36) | **业务终端编号**　不参与加密签名。按抓包中的 serterminalno 如实填写，示例 105 不应照抄。仅保存一个定长字符串，运行时不写闪存。 [config.c L122–234](../src/config/config.c#L122-L234) |
+| [`easip` L38–40](../config/user.conf.example#L38-L40) | **业务入口 IPv4**　不参与加密签名。按抓包中登录请求地址的 easip 如实填写。仅保存一个定长字符串，不修改设备网卡或系统路由。 [config.c L122–234](../src/config/config.c#L122-L234) |
+| [`networkid` L42–44](../config/user.conf.example#L42-L44) | **业务网络编号**　不参与加密签名。按抓包中登录请求地址的 networkid 如实填写。仅保存一个定长字符串，运行时不写闪存。 [config.c L122–234](../src/config/config.c#L122-L234) |
+| [`des_key` L46–48](../config/user.conf.example#L46-L48) | **业务密钥**　用于本次身份核验，应由授权人员保管。保存一个定长字符串，运行时不写闪存。不要上传真实密钥。 [config.c L122–234](../src/config/config.c#L122-L234) |
 
 ### 九、怎样照顾老路由器的内存和闪存
 
@@ -1051,7 +1065,7 @@ lan=192.168.18.0/24
 
 **当前代码仍会写临时文件。** 节目表每次成功都写临时文件并重命名，更新期间新旧文件会短暂共存。不能承诺“相同内容零写入”。保护路由器闪存主要靠把日常运行目录放在内存文件系统中。
 
-对应代码见 [config.c · configure L332–428](../src/config/config.c#L332-L428) · [catalog.c · build_catalog L245–329](../src/channel/catalog.c#L245-L329) · [guide.c · inspect L175–204](../src/epg/guide.c#L175-L204) · [guide.c · guide_build L206–222](../src/epg/guide.c#L206-L222)。
+对应代码见 [config.c · configure L346–442](../src/config/config.c#L346-L442) · [catalog.c · build_catalog L245–329](../src/channel/catalog.c#L245-L329) · [guide.c · inspect L175–204](../src/epg/guide.c#L175-L204) · [guide.c · guide_build L206–222](../src/epg/guide.c#L206-L222)。
 
 #### 64 MiB 压力测试怎样读
 
@@ -1069,7 +1083,7 @@ lan=192.168.18.0/24
 
 每一项在 182 个采样点里取最大值。合计先在同一时刻相加，再找峰值。两路同时播放、第三路被拒和三次刷新都符合预期。这些数字只代表这轮短时模拟，实际路由器还要测无线转发、处理器负载和两路高码率节目。详见[本机线路验收](#第四部分-实际测到了什么)。
 
-对应代码见 [tools/router-test.sh L1–19](../tools/router-test.sh#L1-L19) · [router.py · process_pss L68–99](../tests/router.py#L68-L99) · [router.py · sample L102–123](../tests/router.py#L102-L123) · [router.py · exercise L126–247](../tests/router.py#L126-L247)。
+对应代码见 [tools/router-test.sh L1–19](../tools/router-test.sh#L1-L19) · [router.py · process_pss L71–102](../tests/router.py#L71-L102) · [router.py · sample L105–126](../tests/router.py#L105-L126) · [router.py · exercise L129–251](../tests/router.py#L129-L251)。
 
 ---
 
@@ -1079,7 +1093,7 @@ lan=192.168.18.0/24
 
 本次不是用模拟节目做演示。2026 年 12 月 15 日，我们在本机天津联通开发网络上，重新编译了当前工程，把本户真实认证资料填入私有配置，再启动网关，请它实际收直播和回看视频。
 
-把过程想成去柜台办业务。先带齐九项资料，平台核对后发临时通行证；拿到通行证，网关再整理频道和节目时间，最后替播放器取回视频。这次四步都实际走了。**登录成功不等于每次播放都成功，下面分别列出结果。**
+把过程想成去柜台办业务。先带齐本户资料，平台核对后发临时通行证；拿到通行证，网关再整理频道和节目时间，最后替播放器取回视频。这次四步都实际走了。**登录成功不等于每次播放都成功，下面分别列出结果。**
 
 #### 10.1 这次运行的到底是哪一份程序？
 
@@ -1102,16 +1116,18 @@ lan=192.168.18.0/24
 
 | 文件或目录                                             | 用户怎么理解、怎么维护                             |
 | ------------------------------------------------- | --------------------------------------- |
-| `~/.config/iptv-gateway/user.conf`                | 本户九项真实认证资料。运行时读取这里，后续只在本机修改这一份，不要提交 Git |
+| `~/.config/iptv-gateway/user.conf`                | 本户真实认证和设备资料（当前版本十一项）。运行时读取这里，后续只在本机修改这一份，不要提交 Git |
 | `~/.config/iptv-gateway/defaults.conf`            | 端口、允许网段、并发、台标和节目单等应用策略                  |
 | `~/.config/iptv-gateway/viewer.token`             | 播放器访问 IPv6 等受保护入口所需的家庭令牌，不是运营商认证密钥      |
 | `~/.config/iptv-gateway/run/`                     | 节目单、频道快照、管理套接字和媒体临时配置，由程序维护             |
 | `~/.config/iptv-gateway/launch.log`               | 本机服务日志，排查时查看，不随工程公开                     |
 | `~/Library/LaunchAgents/local.iptv-gateway.plist` | macOS 启动项，指定已安装程序和上述配置目录                |
 
-本次从 `iptv` 目录提取了九项真实资料，并与其中的部署配置逐项核对一致，再按本项目的中文注释模板写入 `user.conf`。没有导入 Cookie、Authenticator、SID 或现成回看链接。私有目录权限为 `0700`，配置及令牌为 `0600`。首次上线后 `auth=ready`，说明这九项已经实际参与本次挑战和登录。
+2026 年 12 月 15 日这次运行从 `iptv` 目录提取了当时已有的九项真实资料，并与其中的部署配置逐项核对一致，再按本项目的注释模板写入 `user.conf`。没有导入 Cookie、Authenticator、SID 或现成回看链接。私有目录权限为 `0700`，配置及令牌为 `0600`。首次上线后 `auth=ready`，说明这九项已经实际参与当时的挑战和登录。
 
-`stb_ip`、`serterminalno`、`easip`、`networkid` 不参与加密签名，却仍是平台登录需要提交的业务资料，应按本户抓包填写。填哪些项、每项在哪一步使用，见[第三章](#三网关和平台怎么说话)。
+当时的机顶盒型号和 User-Agent 仍写在程序里，没有放进 `user.conf`。本版本已把这两项改为必填，并由首次鉴权抓包生成；上述 12 月 15 日的九项运行不能当作十一项配置的实测记录。升级后需要用新版抓包工具重新生成配置，再在本户线路验证登录、回看和 RTSP 请求。
+
+`stb_ip`、`serterminalno`、`easip`、`networkid`、`stbtype` 和 `stb_ua` 不参与加密签名，却仍是平台登录和媒体请求需要提交的资料，应按本户首次鉴权抓包填写。填哪些项、每项在哪一步使用，见[第三章](#三网关和平台怎么说话)。
 
 修改资料前先停服务，保存后检查配置，再启动。把下面的路径替换成你实际存放仓库的位置，本机仓库在 `~/iptv-gateway`。
 
@@ -1125,7 +1141,7 @@ python3 ~/iptv-gateway/deploy/macos/service.py status
 
 `check` 只核对本地格式，启动后还要看 `auth=ready`。只改完文件而不重启，正在运行的进程不会重新读入认证资料。
 
-对应代码见 [config.c · parse L111–220](../src/config/config.c#L111-L220) · [config.c · configure L332–428](../src/config/config.c#L332-L428) · [auth.c · try_auth_dynamic L794–870](../src/archive/auth.c#L794-L870) · [auth.c · finish_login L703–792](../src/archive/auth.c#L703-L792)。
+对应代码见 [config.c · parse L122–234](../src/config/config.c#L122-L234) · [config.c · configure L346–442](../src/config/config.c#L346-L442) · [auth.c · try_auth_dynamic L820–902](../src/archive/auth.c#L820-L902) · [auth.c · finish_login L715–818](../src/archive/auth.c#L715-L818)。
 
 #### 10.3 频道、节目单和台标拿到了什么？
 
@@ -1258,7 +1274,7 @@ IPv6 使用 `http://[::1]:31096/playlist.m3u?token=你的家庭令牌`，从本�
 | 路径                                                             | 用途                            |
 | -------------------------------------------------------------- | ----------------------------- |
 | `config/defaults.conf`                                         | 公共运行策略及各档默认值。编译时嵌入，初始化时生成实际配置 |
-| `config/user.conf.example`                                     | 九项用户资料的虚构示例和填写注释              |
+| `config/user.conf.example`                                     | 十一项用户资料的虚构示例和填写注释             |
 | `deploy/linux/iptv-gateway.service`                            | Linux 的 systemd 用户服务          |
 | `deploy/macos/service.py`                                      | 安装和管理 macOS LaunchAgent       |
 | `deploy/openwrt/build.sh`                                      | 在 SDK 中交叉编译、核对 ELF 架构并制作 IPK  |
@@ -1282,7 +1298,6 @@ IPv6 使用 `http://[::1]:31096/playlist.m3u?token=你的家庭令牌`，从本�
 | `tools/docs.py`             | 更新配置对照表、代码行号并检查 Markdown     |
 | `tools/embed.py`            | 生成默认配置及空白用户资料的 C 头文件         |
 | `tools/get-sdk.sh`          | 下载并校验目标 OpenWrt SDK          |
-| `tools/import-stbauth.py`   | 把指定本地来源的九项现有资料写入仓库外的私有配置     |
 | `tools/linux.sh`            | 在对应架构的容器中编译和测试 Linux 成品      |
 | `tools/media-test.sh`       | 启动第三方媒体组件与本项目补丁的回归测试         |
 | `tools/migrate.py`          | 检查、备份并更新已停止实例的本地配置           |
@@ -1315,10 +1330,10 @@ IPv6 使用 `http://[::1]:31096/playlist.m3u?token=你的家庭令牌`，从本�
 
 | 成品目录                          | 安装包文件                                               |
 | ----------------------------- | --------------------------------------------------- |
-| `dist/openwrt-mt7620-64mib/`  | `iptv-gateway_1.0.0-1_mipsel_24kc.ipk`              |
-| `dist/openwrt-mt7621-64mib/`  | `iptv-gateway_1.0.0-1_mipsel_24kc.ipk`              |
-| `dist/openwrt-mt7623-64mib/`  | `iptv-gateway_1.0.0-1_arm_cortex-a7+neon-vfpv4.ipk` |
-| `dist/openwrt-filogic-64mib/` | `iptv-gateway_1.0.0-1_aarch64_cortex-a53.ipk`       |
+| `dist/openwrt-mt7620-64mib/`  | `iptv-gateway_1.1.0-1_mipsel_24kc.ipk`              |
+| `dist/openwrt-mt7621-64mib/`  | `iptv-gateway_1.1.0-1_mipsel_24kc.ipk`              |
+| `dist/openwrt-mt7623-64mib/`  | `iptv-gateway_1.1.0-1_arm_cortex-a7+neon-vfpv4.ipk` |
+| `dist/openwrt-filogic-64mib/` | `iptv-gateway_1.1.0-1_aarch64_cortex-a53.ipk`       |
 
 每个桌面目录中的 `bin/iptv-gateway` 是主程序，`bin/rtp2httpd` 是配套媒体程序，运行时两者应留在同一目录。`share/iptv-gateway/LICENSES/rtp2httpd.txt` 和 `share/iptv-gateway/LICENSES/zlib.txt` 随桌面成品附带各自的第三方许可。每个 OpenWrt 成品目录有一个 IPK，内含这两个程序、procd 启动脚本、命令入口和许可。`dist/SHA256SUMS` 列出两个桌面程序及各 IPK 的摘要，可在 `dist` 中执行 `shasum -a 256 -c SHA256SUMS`。
 

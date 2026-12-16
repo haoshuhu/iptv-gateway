@@ -64,8 +64,9 @@
   X(host4, 64) X(lan,64) X(host6,64) X(interface,64) X(suffix6,64) \
   X(public_base4,320) X(public_base6,320) X(runtime,PATH_CAP) \
   X(logo_mode,16) X(channel_numbers,1024)
-#define AUTH(X) X(user_id,128) X(stbid,128) X(mac,32) X(lan_ip,64) \
-  X(stb_ip,64) X(easip,32) X(networkid,32) X(serterminalno,32) X(des_key,16)
+#define AUTH(X) X(user_id,128) X(stbid,128) X(stbtype,128) X(stb_ua,512) \
+  X(mac,32) X(lan_ip,64) X(stb_ip,64) X(easip,32) X(networkid,32) \
+  X(serterminalno,32) X(des_key,16)
 // clang-format on
 typedef struct {
 #define I(n, l, h) int n;

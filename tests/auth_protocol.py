@@ -12,7 +12,7 @@ import threading
 import time
 from contextlib import contextmanager
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 from integration import configure, get, port, wait_for
 
@@ -20,6 +20,8 @@ SID = "0123456789abcdef0123456789abcdef"
 PROFILE = {
     "user_id": "LOCAL-READER-47",
     "stbid": "LOCAL-BOX-47",
+    "stbtype": "LOCAL-BOX 47",
+    "stb_ua": "LocalTV/1.0 (Linux; Android 7.1; LOCAL-BOX 47 Build/LOCAL) LocalBrowser/1.0",
     "mac": "020000000047",
     "lan_ip": "192.0.2.47",
     "stb_ip": "192.0.2.48",
@@ -48,27 +50,42 @@ class Portal(http.server.BaseHTTPRequestHandler):
         path = urlsplit(self.path).path
         if path.endswith("/getencrypttoken.jsp"):
             self.server.token_calls += 1
+            self.server.challenge_ua = self.headers.get("User-Agent")
+            self.server.challenge_stbtype = parse_qs(urlsplit(self.path).query).get(
+                "stbtype"
+            )
             self._send("GetAuthInfo('VALIDCHALLENGE')".encode())
         elif path.endswith("/TVOD_URLS.jsp"):
             self.server.tvod_calls += 1
+            self.server.tvod_ua = self.headers.get("User-Agent")
             self._send(b'{"playUrl":"rtsp://127.0.0.1:554/fake"}')
+        elif path.endswith("/frame1030/index.jsp"):
+            self.server.redirect_calls += 1
+            self.server.redirect_ua = self.headers.get("User-Agent")
+            self._send(b"ok", cookie=SID)
         else:
             self._send(status=404)
 
     def do_POST(self):
         path = urlsplit(self.path).path
         length = int(self.headers.get("Content-Length", "0"))
-        self.rfile.read(length)
+        body = self.rfile.read(length)
         if path.endswith("/auth.jsp"):
             self.server.auth_calls += 1
+            self.server.auth_ua = self.headers.get("User-Agent")
             self._send(
                 b"UserID=000000000000&amp;AuthFinish "
                 b"<script>jsSetConfig('UserToken','FAKE-TOKEN');</script>"
+                b"<script>window.location='/iptvepg/frame1030/index.jsp';</script>"
                 b"</html>",
                 cookie=SID,
             )
         elif path.endswith("/funcportalauth.jsp"):
             self.server.login_calls += 1
+            self.server.login_ua = self.headers.get("User-Agent")
+            self.server.login_forms = parse_qs(
+                body.decode("ascii"), keep_blank_values=True
+            )
             self._send(b"ok", cookie=SID)
         else:
             self._send(status=404)
@@ -91,6 +108,7 @@ def main():
     with http.server.ThreadingHTTPServer(("127.0.0.1", 0), Portal) as srv, \
          tempfile.TemporaryDirectory(dir="/tmp") as tmp:
         srv.token_calls = srv.auth_calls = srv.login_calls = srv.tvod_calls = 0
+        srv.redirect_calls = 0
         threading.Thread(target=srv.serve_forever, daemon=True).start()
         root = Path(tmp)
         feed = root / "feed.m3u"
@@ -126,12 +144,25 @@ def main():
 
             wait_for(lambda: status().get("auth") == "ready", 15)
             assert srv.login_calls >= 1
+            assert srv.redirect_calls >= 1
+            assert srv.challenge_ua == PROFILE["stb_ua"]
+            assert srv.auth_ua == PROFILE["stb_ua"]
+            assert srv.redirect_ua == PROFILE["stb_ua"]
+            assert srv.login_ua == PROFILE["stb_ua"]
+            assert srv.tvod_ua == PROFILE["stb_ua"]
+            assert srv.challenge_stbtype == [PROFILE["stbtype"]]
+            assert srv.login_forms["stbtype"] == [PROFILE["stbtype"]]
+            wait_for(lambda: (root / "run/media.ini").is_file())
+            media_ini = (root / "run/media.ini").read_text()
+            assert f"rtsp-user-agent = {PROFILE['stb_ua']}\n" in media_ini
             # No player request is made while waiting.  Renewal has to be
             # scheduled by the auth thread alone.
             wait_for(lambda: srv.auth_calls >= 2, 8)
             wait_for(
                 lambda: json.loads(get("127.0.0.1", v4, "/health"))["catchup"] == 1, 8
             )
+            assert srv.tvod_ua == PROFILE["stb_ua"]
+            assert srv.login_forms["stbtype"] == [PROFILE["stbtype"]]
             m3u = get("127.0.0.1", v4, "/playlist.m3u")
             assert b"catchup=\"append\"" in m3u and b"catchup-source" in m3u
             # A listener exists only after authentication, and a new token is
