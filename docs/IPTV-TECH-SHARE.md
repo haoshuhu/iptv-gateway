@@ -1350,10 +1350,10 @@ IPv6 使用 `http://[::1]:31096/playlist.m3u?token=你的家庭令牌`，从本�
 
 | 成品目录                          | 安装包文件                                               |
 | ----------------------------- | --------------------------------------------------- |
-| `dist/openwrt-mt7620-64mib/`  | `iptv-gateway_1.1.1-1_mipsel_24kc.ipk`              |
-| `dist/openwrt-mt7621-64mib/`  | `iptv-gateway_1.1.1-1_mipsel_24kc.ipk`              |
-| `dist/openwrt-mt7623-64mib/`  | `iptv-gateway_1.1.1-1_arm_cortex-a7+neon-vfpv4.ipk` |
-| `dist/openwrt-filogic-64mib/` | `iptv-gateway_1.1.1-1_aarch64_cortex-a53.ipk`       |
+| `dist/openwrt-mt7620-64mib/`  | `iptv-gateway_1.1.0-1_mipsel_24kc.ipk`              |
+| `dist/openwrt-mt7621-64mib/`  | `iptv-gateway_1.1.0-1_mipsel_24kc.ipk`              |
+| `dist/openwrt-mt7623-64mib/`  | `iptv-gateway_1.1.0-1_arm_cortex-a7+neon-vfpv4.ipk` |
+| `dist/openwrt-filogic-64mib/` | `iptv-gateway_1.1.0-1_aarch64_cortex-a53.ipk`       |
 
 每个桌面目录中的 `bin/iptv-gateway` 是主程序，`bin/rtp2httpd` 是配套媒体程序，运行时两者应留在同一目录。`share/iptv-gateway/LICENSES/rtp2httpd.txt` 和 `share/iptv-gateway/LICENSES/zlib.txt` 随桌面成品附带各自的第三方许可。每个 OpenWrt 成品目录有一个 IPK，内含这两个程序、procd 启动脚本、命令入口和许可。`dist/SHA256SUMS` 列出发布压缩包和各目标 IPK 的摘要，可在 `dist` 中执行 `shasum -a 256 -c SHA256SUMS`。
 
