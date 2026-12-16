@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(iptv_gateway VERSION 1.1.0 LANGUAGES C)
+project(iptv_gateway VERSION 1.1.1 LANGUAGES C)
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_STANDARD_REQUIRED YES)
 option(ROUTER "OpenWrt runtime and tmpfs checks" OFF)

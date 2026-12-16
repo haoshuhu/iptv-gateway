@@ -2,15 +2,39 @@
 """Refresh a stopped installation's two configuration files, with a private backup."""
 
 import argparse
+import getpass
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
 from pathlib import Path
 
 from verify import settings
 
 FILES = ("defaults.conf", "user.conf")
+
+
+def migrate_profile(source, target):
+    expected = set(settings(target))
+    device = {"stbtype", "stb_ua"}
+    try:
+        present = set(settings(source))
+    except ValueError:
+        raise SystemExit("user.conf 格式错误，请检查每行是否为 键=值。") from None
+    shutil.copyfile(source, target)
+    if expected - present != device or present - expected:
+        return
+    print("检测到九项配置，请按同一台已授权机顶盒的资料补齐两项。")
+    with target.open("a", encoding="utf-8") as profile:
+        for key, label in (("stbtype", "机顶盒型号"), ("stb_ua", "完整 User-Agent")):
+            if sys.stdin.isatty():
+                value = getpass.getpass(f"{label}（{key}，输入时隐藏）：")
+            else:
+                value = sys.stdin.readline().rstrip("\r\n")
+            if not value.strip() or not value.isascii() or not value.isprintable():
+                raise SystemExit(f"缺少或无法读取 {key}，请在终端重新运行迁移工具。")
+            profile.write(f"\n# {label}\n{key}={value.strip()}\n")
 
 
 def upgrade(exe, root):
@@ -59,9 +83,7 @@ def upgrade(exe, root):
             raise SystemExit(
                 "检测到不支持的字段，已保留原文件。请对照技术说明第八章，请按配置模板核对填写项。"
             )
-        # Never reconstruct a provisioned profile from the short public form.
-        # Preserve it byte for byte. The gateway still validates its schema.
-        shutil.copyfile(root / "user.conf", work / "user.conf")
+        migrate_profile(root / "user.conf", work / "user.conf")
         file = work / "defaults.conf"
         lines = []
         for line in file.read_text().splitlines():

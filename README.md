@@ -58,7 +58,7 @@ GW="$PWD/dist/$(uname -s | tr A-Z a-z | sed 's/darwin/macos/')-$(uname -m | sed 
 
 用本机的 `iptv-provision` 工具（GitHub 仓库 `haoshuhu/iptv-provision`）读取本户已授权机顶盒的首次鉴权请求，直接生成上表对应目录中的 `user.conf`。十一项为 `user_id`、`stbid`、`stbtype`、`stb_ua`、`lan_ip`、`mac`、`stb_ip`、`serterminalno`、`easip`、`networkid` 和 `des_key`。其中 `stbtype` 是取挑战和门户激活请求里的机顶盒型号；`stb_ua` 是抓包请求头里的完整 User-Agent，取挑战、登录、回看取址和 rtp2httpd 的 RTSP 请求都会使用。家庭网段是 192.168.18.x，模板中的机顶盒地址示例为 192.168.18.10。公开模板是假数据，初始化后各项为空。
 
-旧版九项配置没有型号和 UA，会被本版本拒绝；换机或升级后不能继续沿用旧文件。程序不再内置某台机型的型号或 UA，抓包得到什么就发送什么。
+**从九项配置升级到 1.1.1** 时，如果仍用同一户、同一台机顶盒，请先停服务，再按[配置升级步骤](docs/IPTV-TECH-SHARE.md#从九项配置升级到十一项)补录型号和完整 User-Agent。迁移工具会校验新配置并备份原文件。已有十一项的用户可直接沿用，更换用户或设备时请重新填写全部资料。
 
 挑战、随机数、Authenticator 和 SID 由程序处理，各配置项的用途和代码位置见[技术文档的用户资料说明](docs/IPTV-TECH-SHARE.md#36-用户到底要填哪些资料这些资料在哪一步使用)。
 
@@ -155,7 +155,7 @@ git status --short
 git submodule status
 ```
 
-真实资料只保存在本机私有配置目录。审计会检查 Git 历史、索引、工作树和 `dist`，并与本机已知真实资料比较；文档和假示例的命中是否需要人工判断。不要提交 `user.conf`、`viewer.token`、日志、缓存或 SDK。保留上游许可和对应源码、版本、补丁；本程序只应被用于自己获授权的线路和设备。
+真实资料只保存在本机私有配置目录。审计会检查 Git 历史、索引、工作树和 `dist`，并与本机已知真实资料比较，包括机顶盒型号和完整 User-Agent。若出现 REVIEW，请在发布前核对命中内容。不要提交 `user.conf`、`viewer.token`、日志、缓存或 SDK。保留上游许可和对应源码、版本、补丁；本程序只应被用于自己获授权的线路和设备。
 
 ## 逐文件说明
 
@@ -262,10 +262,10 @@ git submodule status
 
 | 成品目录                          | 安装包文件                                               |
 | ----------------------------- | --------------------------------------------------- |
-| `dist/openwrt-mt7620-64mib/`  | `iptv-gateway_1.1.0-1_mipsel_24kc.ipk`              |
-| `dist/openwrt-mt7621-64mib/`  | `iptv-gateway_1.1.0-1_mipsel_24kc.ipk`              |
-| `dist/openwrt-mt7623-64mib/`  | `iptv-gateway_1.1.0-1_arm_cortex-a7+neon-vfpv4.ipk` |
-| `dist/openwrt-filogic-64mib/` | `iptv-gateway_1.1.0-1_aarch64_cortex-a53.ipk`       |
+| `dist/openwrt-mt7620-64mib/`  | `iptv-gateway_1.1.1-1_mipsel_24kc.ipk`              |
+| `dist/openwrt-mt7621-64mib/`  | `iptv-gateway_1.1.1-1_mipsel_24kc.ipk`              |
+| `dist/openwrt-mt7623-64mib/`  | `iptv-gateway_1.1.1-1_arm_cortex-a7+neon-vfpv4.ipk` |
+| `dist/openwrt-filogic-64mib/` | `iptv-gateway_1.1.1-1_aarch64_cortex-a53.ipk`       |
 
 每个桌面目录中的 `bin/iptv-gateway` 是主程序，`bin/rtp2httpd` 是配套媒体程序，运行时两者应留在同一目录。`share/iptv-gateway/LICENSES/rtp2httpd.txt` 和 `share/iptv-gateway/LICENSES/zlib.txt` 随桌面成品附带各自的第三方许可。每个 OpenWrt 成品目录有一个 IPK，内含这两个程序、procd 启动脚本、命令入口和许可。`dist/SHA256SUMS` 列出发布压缩包和各目标 IPK 的摘要，可在 `dist` 中执行 `shasum -a 256 -c SHA256SUMS`。
 

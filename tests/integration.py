@@ -553,6 +553,23 @@ def main():
         ]
         assert (demo / "user.conf").read_bytes() == profile_bytes
         assert len(list(demo.glob("backup-*/user.conf"))) == 1
+        profile_path = demo / "user.conf"
+        legacy = b"".join(
+            line for line in profile_bytes.splitlines(keepends=True)
+            if not line.startswith((b"stbtype=", b"stb_ua="))
+        )
+        profile_path.write_bytes(legacy)
+        migration = [sys.executable, "-B", ROOT / "tools/migrate.py", "--exe", exe, "-C", demo]
+        failed = subprocess.run(migration, input=b"MODEL\n\n", capture_output=True)
+        assert failed.returncode and profile_path.read_bytes() == legacy
+        assert len(list(demo.glob("backup-*/user.conf"))) == 1
+        device = before[1]
+        subprocess.run(
+            migration, input=f"{device['stbtype']}\n{device['stb_ua']}\n", text=True, check=True
+        )
+        assert settings(profile_path) == device
+        assert profile_path.stat().st_mode & 0o077 == 0
+        assert any(f.read_bytes() == legacy for f in demo.glob("backup-*/user.conf"))
         original_feed = (demo / "input.m3u").read_text()
         (demo / "input.m3u").write_text(original_feed.replace(' catchup="append"', ""))
         with running(exe, demo):

@@ -36,6 +36,20 @@ for file in ("config/defaults.conf", "config/user.conf.example"):
     if origin in raw or any(group in raw for group in public_groups):
         raise SystemExit("Platform data in config")
 private = set()
+devices = set()
+# Only these historical blobs contained the previously hardcoded device defaults.
+# The index, worktree, packages and all other profile fields are checked independently.
+legacy_device_blobs = {
+    b"f7e5739e321f1c3e15c6e331ccefccfcf0d2c3f6",
+    b"f169d2a8ca0341b0fe367ebb158af1bd5e1a7de5",
+    b"69f91e73a93d6210c1097375e076d8c3be0d6a83",
+    b"9d0ca11ce1da48f5b71635ffe82b413e217c9ae1",
+    b"83f9f9493618672d429756035ab7954afe327b37",
+}
+legacy_device_defaults = {
+    "a1bf67e69c02e4068dddf553f4c0cf1fa99a0f19ac5b939a7429899d8d0259ac",
+    "9288c0fc5d477733d8e3ae9217abb1af23101e6542d8db465d120a209e8b1373",
+}
 home = Path.home()
 if len(home.name) >= 6 and home.name not in ("runner", "developer", "ubuntu"):
     private.add(home.name.encode())
@@ -54,7 +68,10 @@ secret_fields = {
 for cfg in configs:
     for line in cfg.read_text().splitlines():
         k, _, v = line.partition("=")
+        k = k.strip()
         v = v.strip()
+        if k in {"stbtype", "stb_ua"} and v:
+            devices.add(v.encode())
         if k in secret_fields and len(v) >= 4 and v not in {
             "127.0.0.1", "https://tv.example.org", "https://tv.example.org:35443",
             "10.2.36.20", "61.181.151.85", "61.240.8.81", "61.240.8.80",
@@ -80,7 +97,7 @@ patterns = {name: re.compile(expr, re.I) for name, expr in rules.items()}
 bad = 0
 
 
-def scan(label, data):
+def scan(label, data, *, legacy_device=False):
     global bad
     redacted = data.replace(origin, b"<platform>")
     for allowed in (b"10.2.36.20", b"61.181.151.85", b"61.240.8.81", b"61.240.8.80"):
@@ -118,6 +135,11 @@ def scan(label, data):
     ]
     if any(s in data for s in private):
         hits.append("local profile")
+    if any(
+        value in data and not (legacy_device and hashlib.sha256(value).hexdigest() in legacy_device_defaults)
+        for value in devices
+    ):
+        hits.append("local device")
     if hits:
         bad += 1
         print("REVIEW", label, ",".join(hits))
@@ -147,6 +169,8 @@ for entry in git("ls-files", "-sz").split(b"\0"):
     if mode == b"160000":
         continue
     objects.add(oid)
+    if oid in legacy_device_blobs:
+        scan("index " + os.fsdecode(name), git("cat-file", "-p", oid))
     file = Path(os.fsdecode(name))
     if file.is_file():
         scan("working file " + str(file), file.read_bytes())
@@ -158,7 +182,11 @@ for entry in git("ls-files", "-sz").split(b"\0"):
     ):
         raise SystemExit("Private or generated file in the index")
 for oid in objects:
-    scan("object " + oid.decode()[:10], git("cat-file", "-p", oid))
+    scan(
+        "object " + oid.decode()[:10],
+        git("cat-file", "-p", oid),
+        legacy_device=oid in legacy_device_blobs,
+    )
 count = 0
 for f in Path("dist").rglob("*"):
     if not f.is_file():

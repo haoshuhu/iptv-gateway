@@ -349,13 +349,16 @@ des_key=13572468
 | 东西                                    | 在抓包里是明文还是密文                  |
 | ------------------------------------- | ---------------------------- |
 | 挑战 EncryToken                         | **明文**（getencrypttoken 响应）   |
-| UserID / STBID / MAC / lan_ip / StbIP | **明文**（auth.jsp / Portal 请求） |
+| UserID / STBID | 挑战请求中明文可见，也参与签名 |
+| StbIP / easip / networkid / serterminalno | 登录表单或请求地址中明文可见 |
+| stbtype / stb_ua | 型号在请求参数中可见，完整 User-Agent 在请求头中可见 |
+| mac / lan_ip | 在这两次请求的应用层字段里，仅包含在 Authenticator 密文中 |
 | JSESSIONID / UserToken                | **明文**（响应头/体）                |
 | Authenticator                         | **密文**（256 hex）              |
 | 8 位随机数                                | 密文里的第 0 块（有密钥才能解出）           |
 | **业务密码（DES key）**                     | **不在任何明文里，它就是密钥**            |
 
-所以"各个字段的真实值"里，**绝大部分直接就是明文，抄下来即可**；真正需要"反推"的只有**业务密码**这一个。
+这里说的是网关发出的 HTTP 请求。表单里的 `StbIP` 对应 `stb_ip`（业务地址），签名里的 `lan_ip` 是家庭局域网地址。两项要分别填写。
 
 **为什么能暴力破：** 密码是 8 位数字（10^8 = 1 亿种），而且 payload 第 2 个 8 字节块是**固定已知明文** `\$@@00000`（因为挑战固定以 `@@00000002` 开头）。DES-ECB 每 8 字节独立加密，于是：
 
@@ -478,7 +481,11 @@ JSESSIONID 像平台发给终端的临时通行证，不需要用户抄进配置
 
 已有探测只修改 Referer 请求头里的 `STBID`、`stbtype`、`TerminalFlag` 或 `TerminalOsType` 时，平台仍然允许鉴权。这说明 Referer 本身不是登录校验字段；实际发起挑战和提交签名时使用的 `STBID`、`stbtype` 仍是设备身份的一部分。抓包工具不会依据 Referer 里的 `Action`、`TerminalFlag`、`TerminalOsType` 拒绝配置；它只检查实际 `auth.jsp` 请求地址里的 `ipVersion` 是否仍是网关支持的 4，因为网关固定按 IPv4 提交该请求。换用其他机型时，若实际取挑战请求里的终端类型或 OS 类型发生变化，需要以该请求为样本单独扩展，不能只靠 Referer 判断。
 
-回看取址和节目播放阶段，网关向平台发 HTTP 请求时继续使用 `stb_ua`；交给 rtp2httpd 接收视频后，它发出的 RTSP 请求也使用同一个 User-Agent，而不再使用媒体程序自己的名称。RTSP 地址中的一次性令牌由平台在本次播放前签发，只在内存中交给媒体进程，不写入配置、日志或公开文件。直播组播请求没有型号、账号或 UA 字段。
+网关向平台申请回看地址时使用 `stb_ua`，rtp2httpd 接收视频时也把它用作 RTSP 请求的 User-Agent。直播组播请求没有型号、账号或 UA 字段。
+
+点开回看节目时，网关优先按这次选择的频道和起止时间向平台申请播放地址。如果平台提示会话失效，网关直接返回 503。遇到其他取址失败时，网关会查找后台先前保存在内存里的同频道地址，带上本次回看时段再试。缓存中的令牌可能已经过期，找到地址也可能播放失败。没有可用地址时返回 503。
+
+对应代码见 [catchup.c · archive_stream_url L339–382](../src/archive/catchup.c#L339-L382)。
 
 ##### easip 和 networkid 是谁先发的？
 
@@ -598,7 +605,7 @@ http://127.0.0.1:31090/tv?ch=301
 
 频道来源固定为天津联通官方平台。`channel_numbers` 只替换播放器的显示号，不改变平台频道编号、组播地址、节目单关联和回看身份。修改前保留配置副本，重启后重新加载播放列表。
 
-对应代码见 [tianjin.c · configure_numbers L34–63](../src/platform/tianjin.c#L34-L63) · [playlist.c · playlist_get L3–55](../src/playlist/playlist.c#L3-L55) · [config.c · parse L122–234](../src/config/config.c#L122-L234) · [migrate.py · upgrade L16–85](../tools/migrate.py#L16-L85)。
+对应代码见 [tianjin.c · configure_numbers L34–63](../src/platform/tianjin.c#L34-L63) · [playlist.c · playlist_get L3–55](../src/playlist/playlist.c#L3-L55) · [config.c · parse L122–234](../src/config/config.c#L122-L234) · [migrate.py · migrate_profile L18–37](../tools/migrate.py#L18-L37) · [migrate.py · upgrade L40–107](../tools/migrate.py#L40-L107)。
 
 ### 五、电视里那张节目单，是谁每天排好的？
 
@@ -794,9 +801,20 @@ C="$HOME/.config/iptv-gateway"
 "$GW" status -C "$C"
 ```
 
-改运行目录之前先用原目录停服务。家庭播放令牌单独保存在 `viewer.token`，与 `user.conf` 中的运营商资料分开管理。更换配置目录前备份整个私有目录，并保持目录 `0700`、文件 `0600` 权限。`tools/migrate.py` 检查并复制两份配置，有未知键会退出；它不复制令牌，因此迁移配置后还需核对播放令牌。
+##### 从九项配置升级到十一项
 
-对应代码见 [main.c · run L29–105](../src/main.c#L29-L105) · [server.c · control_request L212–248](../src/gateway/server.c#L212-L248) · [server.c · serve L269–392](../src/gateway/server.c#L269-L392) · [migrate.py · upgrade L16–85](../tools/migrate.py#L16-L85)。
+1. 确认仍在使用同一户、同一台机顶盒。准备好这台设备的型号 `stbtype` 和完整的 `stb_ua`，后者只填请求头的值，保留中间的空格。更换账号或设备时，请重新填写全部十一项。
+2. 先用原来的服务管理方式停止网关。下面以 macOS 或 Linux 默认配置目录为例，在项目根目录运行，`--exe` 指向新版网关程序。
+3. 按提示分别输入型号和 User-Agent，每项输入完按回车。终端会隐藏输入。工具先在临时目录中用新版程序执行 `check`。缺项、格式错误或校验失败时，原配置会保留。
+4. 校验通过后，工具把两份原配置备份到配置目录下的 `backup-…` 子目录，再更新配置。已有十一项时，工具直接保留原 `user.conf` 内容。播放器令牌 `viewer.token` 由原目录继续保管。按原来的方式启动服务并查看鉴权状态。
+
+```sh
+python3 tools/migrate.py --exe ./build/release/iptv-gateway -C "$HOME/.config/iptv-gateway"
+```
+
+没有 Python 的路由器可先私下备份配置，再在 `/etc/iptv-gateway/user.conf` 末尾分别追加 `stbtype=` 和 `stb_ua=` 两行并填好值。保持目录权限 `0700`、文件权限 `0600`，执行 `iptv-gateway check -C /etc/iptv-gateway` 通过后再启动。
+
+对应代码见 [main.c · run L29–105](../src/main.c#L29-L105) · [server.c · control_request L212–248](../src/gateway/server.c#L212-L248) · [server.c · serve L269–392](../src/gateway/server.c#L269-L392) · [migrate.py · migrate_profile L18–37](../tools/migrate.py#L18-L37) · [migrate.py · upgrade L40–107](../tools/migrate.py#L40-L107)。
 
 #### macOS 和 Linux
 
@@ -1127,7 +1145,7 @@ lan=192.168.18.0/24
 
 2026 年 12 月 15 日这次运行从 `iptv` 目录提取了当时已有的九项真实资料，并与其中的部署配置逐项核对一致，再按本项目的注释模板写入 `user.conf`。没有导入 Cookie、Authenticator、SID 或现成回看链接。私有目录权限为 `0700`，配置及令牌为 `0600`。首次上线后 `auth=ready`，说明这九项已经实际参与当时的挑战和登录。
 
-当时的机顶盒型号和 User-Agent 仍写在程序里，没有放进 `user.conf`。本版本已把这两项改为必填，并由首次鉴权抓包生成；上述 12 月 15 日的九项运行不能当作十一项配置的实测记录。升级后需要用新版抓包工具重新生成配置，再在本户线路验证登录、回看和 RTSP 请求。
+当时的机顶盒型号和 User-Agent 仍写在程序里，没有放进 `user.conf`。本版本已把这两项改为必填，并由首次鉴权抓包生成；上述 12 月 15 日的九项运行不能当作十一项配置的实测记录。升级时可按[配置升级步骤](#从九项配置升级到十一项)补齐两项，再在本户线路验证登录、回看和 RTSP 请求。
 
 `stb_ip`、`serterminalno`、`easip`、`networkid`、`stbtype` 和 `stb_ua` 不参与加密签名，却仍是平台登录和媒体请求需要提交的资料，应按本户首次鉴权抓包填写。填哪些项、每项在哪一步使用，见[第三章](#三网关和平台怎么说话)。
 
@@ -1332,10 +1350,10 @@ IPv6 使用 `http://[::1]:31096/playlist.m3u?token=你的家庭令牌`，从本�
 
 | 成品目录                          | 安装包文件                                               |
 | ----------------------------- | --------------------------------------------------- |
-| `dist/openwrt-mt7620-64mib/`  | `iptv-gateway_1.1.0-1_mipsel_24kc.ipk`              |
-| `dist/openwrt-mt7621-64mib/`  | `iptv-gateway_1.1.0-1_mipsel_24kc.ipk`              |
-| `dist/openwrt-mt7623-64mib/`  | `iptv-gateway_1.1.0-1_arm_cortex-a7+neon-vfpv4.ipk` |
-| `dist/openwrt-filogic-64mib/` | `iptv-gateway_1.1.0-1_aarch64_cortex-a53.ipk`       |
+| `dist/openwrt-mt7620-64mib/`  | `iptv-gateway_1.1.1-1_mipsel_24kc.ipk`              |
+| `dist/openwrt-mt7621-64mib/`  | `iptv-gateway_1.1.1-1_mipsel_24kc.ipk`              |
+| `dist/openwrt-mt7623-64mib/`  | `iptv-gateway_1.1.1-1_arm_cortex-a7+neon-vfpv4.ipk` |
+| `dist/openwrt-filogic-64mib/` | `iptv-gateway_1.1.1-1_aarch64_cortex-a53.ipk`       |
 
 每个桌面目录中的 `bin/iptv-gateway` 是主程序，`bin/rtp2httpd` 是配套媒体程序，运行时两者应留在同一目录。`share/iptv-gateway/LICENSES/rtp2httpd.txt` 和 `share/iptv-gateway/LICENSES/zlib.txt` 随桌面成品附带各自的第三方许可。每个 OpenWrt 成品目录有一个 IPK，内含这两个程序、procd 启动脚本、命令入口和许可。`dist/SHA256SUMS` 列出发布压缩包和各目标 IPK 的摘要，可在 `dist` 中执行 `shasum -a 256 -c SHA256SUMS`。
 
