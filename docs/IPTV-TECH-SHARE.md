@@ -672,6 +672,36 @@ Git 子模块可以理解为在工程里附上两张软件的版本卡。卡上�
 
 对应代码见 [third_party/patches/rtp2httpd/0001-zx-frame.patch L1–41](../third_party/patches/rtp2httpd/0001-zx-frame.patch#L1-L41) · [third_party/patches/rtp2httpd/0002-multicast-timeout.patch L1–11](../third_party/patches/rtp2httpd/0002-multicast-timeout.patch#L1-L11) · [tests/media-timeout.patch L1–11](../tests/media-timeout.patch#L1-L11) · [third_party/patches/rtp2httpd/0003-log-redaction.patch L1–15](../third_party/patches/rtp2httpd/0003-log-redaction.patch#L1-L15) · [third_party/patches/rtp2httpd/0004-router-control-pool.patch L1–10](../third_party/patches/rtp2httpd/0004-router-control-pool.patch#L1-L10)。
 
+##### 为什么回看已经连上了，播放器却还是黑屏？ZX 补丁做了什么？
+
+假设你点开昨晚的新闻，平台确认你有回看权限，网关也接通了回看服务器，视频数据正一批批地传过来。播放器还得从每一批数据里找准视频包的起点，才能把画面放出来。天津联通中兴平台的部分回看流就多了一层包装，叫作 **ZX 私有头**。
+
+把一批视频数据想成一箱书。每本书都是 188 页，第一页都有同一个标记。中兴在这箱书最前面加了一张装箱单。如果把装箱单当作第一页，后面每本书的起点就都算偏了。ZX 补丁负责认出这张装箱单，跳过它，再把原来的书交给播放器。
+
+这里的每本书就是一个 MPEG-TS 包，长 188 字节，第一个字节是同步标记 `0x47`。以一批装 7 个包为例，下面只画视频负载，外层如有 RTP 包头，程序会先解析它。
+
+```text
+标准负载    [TS 1][TS 2][TS 3][TS 4][TS 5][TS 6][TS 7]    7 × 188 = 1316 字节
+中兴负载    [ZX 头 8 字节][TS 1][TS 2] ... [TS 7]          8 + 1316 = 1324 字节
+补丁输出    [TS 1][TS 2][TS 3][TS 4][TS 5][TS 6][TS 7]    7 × 188 = 1316 字节
+```
+
+**为什么有时收不到数据，有时收到数据却解不出画面？** 项目引用的 `rtp2httpd` 会根据外面有没有 RTP 包头，走两条不同的处理路径。
+
+| 收到的封装 | 上游代码如何处理 | 加上补丁后的结果 |
+| --- | --- | --- |
+| 直接发送 TS，或 RTP 里装 TS | 正常转发 TS | 沿用原处理流程 |
+| ZX 头 + TS | 开头不符合 TS 格式，整批丢弃 | 跳过 ZX 头，按标准 TS 转发 |
+| RTP 头 + ZX 头 + TS | 解析 RTP 后仍带着 ZX 头，播放器可能找不准 TS 包的边界 | 解析 RTP 后再跳过 ZX 头，交给原有的排序和转发流程 |
+
+**程序怎么认出这 8 个字节？** 它先确认这批数据至少能放下 8 字节的头和一个完整的 TS 包，再检查前两个字节是不是 `Z`、`X`（十六进制为 `5A 58`），第 9 个字节是不是 `0x47`，以及扣掉 8 字节后能否被 188 整除。全部满足才跳过这 8 字节。因此一批里可以有不同数量的 TS 包。程序只调整读取起点和长度，无需复制整批数据或重新编码，适合内存有限的路由器。
+
+**只有天津联通需要吗？** 判断依据是回看服务器发出的视频格式。仅凭省份、运营商或家里机顶盒的品牌，无法确定有没有 ZX 头。本项目在天津联通中兴平台的回看流中遇到过这种封装。其他地区若采用相同封装，补丁也会自动生效，无需填写地区参数。天津联通华为平台和其他地区的实际线路仍待验证。
+
+项目的模拟测试分别发送带 RTP 和不带 RTP 的两种 ZX 数据，再从网关的 HTTP 播放地址读回 70 个 TS 包，逐字节核对内容。这样既能发现残留的 ZX 头，也能发现误删的视频数据。其他地区是否采用这种封装，还要靠当地线路的实际样本确认。
+
+代码位置见 [上游分流与转发 stream.c L320–371](https://github.com/stackia/rtp2httpd/blob/ec7808b813d4595dff890713993bc46b82f72fc2/src/stream.c#L320-L371) · [ZX 识别与跳过前缀 L14–24](../third_party/patches/rtp2httpd/0001-zx-frame.patch#L14-L24) · [补丁接入位置 L35–41](../third_party/patches/rtp2httpd/0001-zx-frame.patch#L35-L41) · [模拟发送与输出核对 rtsp.py L17–62](../tests/rtsp.py#L17-L62)。
+
 #### zlib v1.3.1，负责节目单压缩
 
 上游提交 `51b7f2abdade71cd9bb0e7a373ef2610ec6f9daf`，由 CMake 编成静态库 `gwz`。程序只直接调用下列八个 gzip 接口。
