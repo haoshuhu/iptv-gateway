@@ -474,7 +474,9 @@ JSESSIONID 像平台发给终端的临时通行证，不需要用户抄进配置
 4. **`des_key` 就是业务密码。** 私有配置目录权限设为 `0700`，`user.conf` 文件权限设为 `0600`。请勿转发或上传真实配置，也不要把它贴到截图或聊天记录里。
 5. **一份 `user.conf` 只对应一个授权账号和一台设备。** 更换用户或机顶盒时，重新从该设备首次鉴权请求生成配置。旧版九项配置没有型号和 UA，本版本会拒绝使用。
 
-`TerminalFlag=1`、`TerminalOsType=0`、`Action=Login` 和 `ipVersion=4` 是当前支持流程的固定协议参数；`stbinfo`、`prmid`、`drmsupplier` 在当前验证的流程中为空，平台接受空值。它们不随住户变化，不放进 `user.conf`。抓包工具若发现这些已捕获的固定参数与当前支持值不一致，会拒绝生成配置，避免把一份无法复现的请求交给网关。
+`TerminalFlag=1`、`TerminalOsType=0`、`Action=Login` 和 `ipVersion=4` 是当前支持流程的协议参数；`stbinfo`、`prmid`、`drmsupplier` 在当前验证的流程中为空，平台接受空值。它们不按住户保存，不放进 `user.conf`。
+
+已有探测只修改 Referer 请求头里的 `STBID`、`stbtype`、`TerminalFlag` 或 `TerminalOsType` 时，平台仍然允许鉴权。这说明 Referer 本身不是登录校验字段；实际发起挑战和提交签名时使用的 `STBID`、`stbtype` 仍是设备身份的一部分。抓包工具不会依据 Referer 里的 `Action`、`TerminalFlag`、`TerminalOsType` 拒绝配置；它只检查实际 `auth.jsp` 请求地址里的 `ipVersion` 是否仍是网关支持的 4，因为网关固定按 IPv4 提交该请求。换用其他机型时，若实际取挑战请求里的终端类型或 OS 类型发生变化，需要以该请求为样本单独扩展，不能只靠 Referer 判断。
 
 回看取址和节目播放阶段，网关向平台发 HTTP 请求时继续使用 `stb_ua`；交给 rtp2httpd 接收视频后，它发出的 RTSP 请求也使用同一个 User-Agent，而不再使用媒体程序自己的名称。RTSP 地址中的一次性令牌由平台在本次播放前签发，只在内存中交给媒体进程，不写入配置、日志或公开文件。直播组播请求没有型号、账号或 UA 字段。
 
