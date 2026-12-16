@@ -8,6 +8,12 @@
 
 [技术说明](docs/IPTV-TECH-SHARE.md) · [实测结果](docs/IPTV-TECH-SHARE.md#第四部分-实际测到了什么) · [应用策略参考](config/defaults.conf) · [公开假数据样本](config/user.conf.example) · [上游补丁](third_party/patches/rtp2httpd/)
 
+## 适用范围与免责声明
+
+在已验证的天津联通中兴平台环境中，网关可以替代机顶盒完成 IPTV 鉴权、直播和回看。华为平台的机顶盒尚未测试，认证方式是否一致、能否正常使用均待验证。
+
+本项目仅供获授权的用户学习和技术验证。使用前请确认线路、账号和设备都在授权范围内，并遵守运营商的服务协议。软件按现状提供，项目不对兼容性或服务可用性作保证。
+
 ## 快速上手
 
 ### 认识工程目录
@@ -52,7 +58,17 @@ GW="$PWD/dist/$(uname -s | tr A-Z a-z | sed 's/darwin/macos/')-$(uname -m | sed 
 
 请按本户获授权的机顶盒抓包填写上表对应目录中的 `user.conf`。九项分别为 `user_id`、`stbid`、`lan_ip`、`mac`、`stb_ip`、`serterminalno`、`easip`、`networkid` 和 `des_key`。家庭网段是 192.168.18.x，模板中的机顶盒地址示例为 192.168.18.10。公开模板是假数据，初始化后各项为空。
 
-其中 `stb_ip`、`serterminalno`、`easip`、`networkid` 不参与加密签名，应按抓包如实填写。`des_key` 用于本地签名运算。挑战、随机数、Authenticator 和 SID 由程序处理，不需要抄进配置。各字段用途和代码位置见[第三章](docs/IPTV-TECH-SHARE.md#三网关和平台怎么说话)。本机私有目录权限为 `0700`，文件权限为 `0600`。
+挑战、随机数、Authenticator 和 SID 由程序处理，各配置项的用途和代码位置见[技术文档的用户资料说明](docs/IPTV-TECH-SHARE.md#36-用户到底要填哪些资料这些资料在哪一步使用)。
+
+#### 用户填写配置时的规则
+
+1. **`user_id`、`stbid` 和 `des_key` 在平台侧强绑定，必须来自同一户、同一台已获授权的机顶盒。** 不要借用他人的抓包资料，也不要把不同设备的字段拼在一起。
+   - `user_id` 或 `des_key` 填错，平台会报「账号不存在或密码错误」。
+   - `stbid` 必须与平台绑定的设备一致，填错会报「绑定序列号错误」。
+2. **请使用本户的 `user_id`、`des_key` 和 `stbid`。** 不同用户的 `des_key` 和 `stbid` 不同。即使知道自己的账号，也不要修改 `user_id` 试探相邻账号。
+3. **其余六项也必须按本户抓包结果原样填写。** 本轮测试中，`lan_ip`、`mac`、`stb_ip`、`easip`、`networkid` 和 `serterminalno` 改动后仍可通过 EPG 鉴权。后续业务、审计和兼容性仍可能用到这些字段，请如实填写。
+4. **`des_key` 就是业务密码。** 私有配置目录权限设为 `0700`，`user.conf` 文件权限设为 `0600`。请勿转发或上传真实配置，也不要把它贴到截图或聊天记录里。
+5. **一份 `user.conf` 只对应一个授权账号。** 更换用户时，重新获取该户已授权机顶盒的抓包资料并填写，避免沿用上一户的配置。
 
 macOS 和 Linux 使用默认目录时，填写完成后运行以下命令。OpenWrt 的命令见技术说明的[路由器安装步骤](docs/IPTV-TECH-SHARE.md#openwrt-路由器)。
 
