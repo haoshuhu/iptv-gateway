@@ -4,7 +4,7 @@
 
 网关运行在能接入天津联通 IPTV 业务网络的电脑或路由器上。主程序负责核对开通资格、整理频道、节目单和台标、处理回看，随包的 rtp2httpd 负责接收组播和 RTSP 视频。播放器通过 IPv4 或 IPv6 访问网关。
 
-**这个程序必须使用已开通iptv权限的用户的授权配置信息。授权信息是随设备和固件变化的资料，不能从本项目的假样本推导；字段和获取方式见技术文档第三章，由 `iptv-provision` 从本户首次鉴权抓包生成。本项目不提供任何真实用户信息，避免误用，仅供授权用户个人学习技术探索使用。** 仓库里的 `config/user.conf.example` 是一套可以读格式、但不能登录任何真实账号的假数据。没有填好本机 `user.conf`，`check` 会失败；首次挑战登录成功前，两个播放端口不会打开。仓库、编译产物、安装包和文档都不保存真实资料。
+**这个程序必须使用已开通iptv权限的用户的授权配置信息。授权信息是随设备和固件变化的资料，不能从本项目的假样本推导；字段和获取方式见技术文档第三章，由 [`iptv-provision`](https://github.com/haoshuhu/iptv-provision) 从本户首次鉴权抓包生成。本项目不提供任何真实用户信息，避免误用，仅供授权用户个人学习技术探索使用。** 仓库里的 `config/user.conf.example` 是一套可以读格式、但不能登录任何真实账号的假数据。没有填好本机 `user.conf`，`check` 会失败；首次挑战登录成功前，两个播放端口不会打开。仓库、编译产物、安装包和文档都不保存真实资料。
 
 [技术说明](docs/IPTV-TECH-SHARE.md) · [实测结果](docs/IPTV-TECH-SHARE.md#第四部分-实际测到了什么) · [应用策略参考](config/defaults.conf) · [公开假数据样本](config/user.conf.example) · [上游补丁](third_party/patches/rtp2httpd/)
 
@@ -56,7 +56,7 @@ GW="$PWD/dist/$(uname -s | tr A-Z a-z | sed 's/darwin/macos/')-$(uname -m | sed 
 
 ### 填写本户挑战资料
 
-用本机的 `iptv-provision` 工具（GitHub 仓库 `haoshuhu/iptv-provision`）读取本户已授权机顶盒的首次鉴权请求，直接生成上表对应目录中的 `user.conf`。十一项为 `user_id`、`stbid`、`stbtype`、`stb_ua`、`lan_ip`、`mac`、`stb_ip`、`serterminalno`、`easip`、`networkid` 和 `des_key`。其中 `stbtype` 是取挑战和门户激活请求里的机顶盒型号；`stb_ua` 是抓包请求头里的完整 User-Agent，取挑战、登录、回看取址和 rtp2httpd 的 RTSP 请求都会使用。家庭网段是 192.168.18.x，模板中的机顶盒地址示例为 192.168.18.10。公开模板是假数据，初始化后各项为空。
+用本机的 [`iptv-provision`](https://github.com/haoshuhu/iptv-provision) 工具（GitHub 仓库 `haoshuhu/iptv-provision`）读取本户已授权机顶盒的首次鉴权请求，直接生成上表对应目录中的 `user.conf`。十一项为 `user_id`、`stbid`、`stbtype`、`stb_ua`、`lan_ip`、`mac`、`stb_ip`、`serterminalno`、`easip`、`networkid` 和 `des_key`。其中 `stbtype` 是取挑战和门户激活请求里的机顶盒型号；`stb_ua` 是抓包请求头里的完整 User-Agent，取挑战、登录、回看取址和 rtp2httpd 的 RTSP 请求都会使用。家庭网段是 192.168.18.x，模板中的机顶盒地址示例为 192.168.18.10。公开模板是假数据，初始化后各项为空。
 
 **从九项配置升级到十一项** 时，如果仍用同一户、同一台机顶盒，请先停服务，再按[配置升级步骤](docs/IPTV-TECH-SHARE.md#从九项配置升级到十一项)补录型号和完整 User-Agent。迁移工具会校验新配置并备份原文件。已有十一项的用户可直接沿用，更换用户或设备时请重新填写全部资料。
 
