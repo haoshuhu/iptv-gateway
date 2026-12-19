@@ -58,7 +58,11 @@ class Portal(http.server.BaseHTTPRequestHandler):
         elif path.endswith("/TVOD_URLS.jsp"):
             self.server.tvod_calls += 1
             self.server.tvod_ua = self.headers.get("User-Agent")
-            self._send(b'{"playUrl":"rtsp://127.0.0.1:554/fake"}')
+            if self.server.expire_next:
+                self.server.expire_next = False
+                self._send(b"SessionExpired")
+            else:
+                self._send(b'{"playUrl":"rtsp://127.0.0.1:554/fake"}')
         elif path.endswith("/frame1030/index.jsp"):
             self.server.redirect_calls += 1
             self.server.redirect_ua = self.headers.get("User-Agent")
@@ -109,6 +113,7 @@ def main():
          tempfile.TemporaryDirectory(dir="/tmp") as tmp:
         srv.token_calls = srv.auth_calls = srv.login_calls = srv.tvod_calls = 0
         srv.redirect_calls = 0
+        srv.expire_next = False
         threading.Thread(target=srv.serve_forever, daemon=True).start()
         root = Path(tmp)
         feed = root / "feed.m3u"
@@ -176,6 +181,23 @@ def main():
             assert SID not in logs and SID not in body
             assert "FAKE-TOKEN" not in logs
             print("PASS: local challenge login, independent renewal and no value disclosure")
+        # With a long normal check interval, an external invalidation during a
+        # catchup URL lookup must wake the worker for an immediate re-login.
+        env["GW_TEST_AUTH_CHECK_SECONDS"] = "600"
+        env["GW_TEST_AUTH_ROTATE_SECONDS"] = "3600"
+        with gateway(exe, root, env):
+            def health():
+                return json.loads(get("127.0.0.1", v4, "/health"))
+
+            wait_for(lambda: health().get("auth") == "ready", 15)
+            wait_for(lambda: health().get("catchup") == 1, 8)
+            logins = srv.login_calls
+            srv.expire_next = True
+            get("127.0.0.1", v4, "/tv?ch=7&b=20260101120000&d=900", expect=503)
+            wait_for(lambda: srv.login_calls > logins, 5)
+            wait_for(lambda: health().get("auth") == "ready", 5)
+            wait_for(lambda: health().get("catchup") == 1, 5)
+            print("PASS: invalidated session re-authenticates without waiting for the check interval")
         srv.shutdown()
 
 

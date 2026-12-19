@@ -10,7 +10,10 @@
 #define AUTH_EPG_PORT 33200
 #define AUTH_PORTAL_HOST "61.240.8.81"
 #define AUTH_PORTAL_PORT 8082
-#define AUTH_CHECK_SECS (6 * 3600)
+// Exercise the operator session regularly. The old standalone stbauth kept a
+// session usable for many hours with a 30-minute TVOD check; a six-hour gap
+// was long enough for the platform to stop accepting a previously idle SID.
+#define AUTH_CHECK_SECS (30 * 60)
 #define AUTH_ROTATE_SECS (24 * 3600)
 
 static const char *auth_portal_host = AUTH_PORTAL_HOST;
@@ -909,6 +912,7 @@ static pthread_t auth_thread;
 static int thread_started;
 static int auth_stopping;
 static int auth_state = AUTH_STARTING;
+static unsigned long auth_generation;
 static int ever_ready;
 static char active_sid[SID_LEN + 1];
 static time_t sid_at;
@@ -920,7 +924,7 @@ static int test_fail_mode;
 
 
 #define WAIT_MIN 1
-static void auth_wait(time_t seconds)
+static void auth_wait(time_t seconds, unsigned long generation)
 {
     if (seconds < WAIT_MIN)
         seconds = WAIT_MIN;
@@ -928,7 +932,10 @@ static void auth_wait(time_t seconds)
     clock_gettime(CLOCK_REALTIME, &ts);
     ts.tv_sec += seconds;
     pthread_mutex_lock(&auth_mu);
-    while (!auth_stopping && !stopping) {
+    // auth_invalidate() bumps auth_generation and broadcasts. End this wait
+    // on that change so the worker can re-authenticate immediately instead
+    // of sleeping until the normal check interval expires.
+    while (!auth_stopping && !stopping && auth_generation == generation) {
         if (pthread_cond_timedwait(&auth_cv, &auth_mu, &ts) == ETIMEDOUT)
             break;
     }
@@ -1026,19 +1033,20 @@ static void *auth_worker(void *arg)
         pthread_mutex_lock(&auth_mu);
         int ready = auth_state == AUTH_READY && sid_ok(active_sid);
         time_t age = ready && sid_at ? time(NULL) - sid_at : 0;
+        unsigned long generation = auth_generation;
         pthread_mutex_unlock(&auth_mu);
 
         if (!ready) {
             int rc = login_attempt();
             if (rc == 0) {
                 note("operator authentication ready");
-                auth_wait(auth_check_secs);
+                auth_wait(auth_check_secs, generation);
             } else {
                 if (rc == -1)
                     note("operator authentication network error, retrying");
                 else
                     note("operator authentication rejected, waiting");
-                auth_wait(rc == -1 ? cfg.net_retry : cfg.operator_retry);
+                auth_wait(rc == -1 ? cfg.net_retry : cfg.operator_retry, generation);
             }
             continue;
         }
@@ -1052,13 +1060,13 @@ static void *auth_worker(void *arg)
             if (rc == 0 && sid_ok(candidate)) {
                 store_sid(candidate);
                 note("operator authentication renewed");
-                auth_wait(auth_check_secs);
+                auth_wait(auth_check_secs, generation);
             } else {
                 int net = last_net_error;
                 note(net ? "operator session renewal network error, keeping current"
                          : "operator session renewal rejected, keeping current");
                 memset(candidate, 0, sizeof candidate);
-                auth_wait(net ? cfg.net_retry : cfg.operator_retry);
+                auth_wait(net ? cfg.net_retry : cfg.operator_retry, generation);
             }
             continue;
         }
@@ -1077,13 +1085,13 @@ static void *auth_worker(void *arg)
             pthread_mutex_lock(&mu);
             state.auth_checks = checks_done;
             pthread_mutex_unlock(&mu);
-            auth_wait(auth_check_secs);
+            auth_wait(auth_check_secs, generation);
         } else if (ok == 0) {
             drop_sid(AUTH_AUTHENTICATING);
         } else {
             last_net_error = 1;
             note("operator session check network error, keeping session");
-            auth_wait(cfg.net_retry);
+            auth_wait(cfg.net_retry, generation);
         }
     }
     return NULL;
@@ -1169,6 +1177,7 @@ int auth_cookie(char *out, size_t cap)
 
 void auth_invalidate(void)
 {
+    int changed = 0;
     pthread_mutex_lock(&auth_mu);
     if (auth_state == AUTH_READY) {
         volatile char *p = active_sid;
@@ -1176,9 +1185,18 @@ void auth_invalidate(void)
             p[i] = 0;
         sid_at = 0;
         auth_state = AUTH_AUTHENTICATING;
+        auth_generation++;
+        changed = 1;
+        pthread_mutex_lock(&mu);
+        state.auth_state = AUTH_AUTHENTICATING;
+        state.auth_ready = 0;
+        state.auth_since = (int)time(NULL);
+        pthread_mutex_unlock(&mu);
         pthread_cond_broadcast(&auth_cv);
     }
     pthread_mutex_unlock(&auth_mu);
+    if (changed)
+        note("operator session invalidated; re-authenticating");
 }
 
 #ifdef GW_TEST_AUTH

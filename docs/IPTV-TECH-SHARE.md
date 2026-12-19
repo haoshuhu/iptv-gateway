@@ -190,7 +190,7 @@ GetAuthInfo('@@00000002<时间戳><序列>')
 
 > **这一步在干嘛**：平台说"证明你是机顶盒，先算个签名给我看"。
 
-对应代码见 [auth.c · try_auth_dynamic L820–902](../src/archive/auth.c#L820-L902)。
+对应代码见 [auth.c · try_auth_dynamic L823–905](../src/archive/auth.c#L823-L905)。
 
 #### 3.2 第二步，本地计算"签名"（Authenticator）—— 核心加密
 
@@ -338,7 +338,7 @@ des_key=13572468
 
 > **这一步在干嘛**：机顶盒本地把"挑战 + 自己的身份 + 密码"用 DES 加密成签名。平台收到后用同样规则验算，对得上就认你是正版机顶盒。**密码就是密钥**，所以这套东西不能外泄。
 
-对应代码见 [auth.c · try_auth_dynamic L820–902](../src/archive/auth.c#L820-L902)。
+对应代码见 [auth.c · try_auth_dynamic L823–905](../src/archive/auth.c#L823-L905)。
 
 ##### 3.2.1 怎么从抓包拿到密钥？（先纠正一个常见误解）
 
@@ -423,7 +423,7 @@ X-Frame-SessionID: 0123456789ABCDEF0123456789ABCDEF
 >
 > **安全观察**：该平台对挑战新鲜度的校验较宽松（实测同一份旧 `Authenticator` 在有效期内可重复使用）。这是平台侧的一个安全弱点，也说明**业务密码属于敏感信息、每户应保持独立**。本文仅作技术记录，不提供利用方法。
 
-对应代码见 [auth.c · try_auth_dynamic L820–902](../src/archive/auth.c#L820-L902)。
+对应代码见 [auth.c · try_auth_dynamic L823–905](../src/archive/auth.c#L823-L905)。
 
 #### 3.4 第四步，完成登录链（拿 EPG 会话）
 
@@ -441,13 +441,13 @@ X-Frame-SessionID: 0123456789ABCDEF0123456789ABCDEF
 
 > **这一步在干嘛**：会员卡只是"身份"，还要在 EPG 系统里"激活"一下，回看接口才认。第 5 步 `funcportalauth.jsp` 是关键，漏了它 TVOD 会返回 200 但空内容。
 
-对应代码见 [auth.c · finish_login L715–818](../src/archive/auth.c#L715-L818)。
+对应代码见 [auth.c · finish_login L718–821](../src/archive/auth.c#L718-L821)。
 
 #### 3.5 会话（JSESSIONID）能活多久？怎么续？
 
-JSESSIONID 像平台发给终端的临时通行证，不需要用户抄进配置。网关在后台每 6 小时检查会话，每 24 小时尝试更新。更新失败时保留仍有效的会话，按网络或平台拒绝的重试间隔再试。确认会话失效后重新登录。登录、维护会话和读取回看资格都在 `iptv-gateway` 内完成。
+JSESSIONID 像平台发给终端的临时通行证，不需要用户抄进配置。网关在后台每 30 分钟检查会话，每 24 小时尝试更新。更新失败时保留仍有效的会话，按网络或平台拒绝的重试间隔再试。确认会话失效后重新登录；回看取址时被平台判定失效，也会立刻重新登录，不等下一次定时检查。登录、维护会话和读取回看资格都在 `iptv-gateway` 内完成。
 
-对应代码见 [auth.c · auth_worker L1001–1090](../src/archive/auth.c#L1001-L1090) · [auth.c · auth_start L1092–1121](../src/archive/auth.c#L1092-L1121) · [auth.c · auth_health L1209–1218](../src/archive/auth.c#L1209-L1218) · [server.c · wait_for_auth L262–280](../src/gateway/server.c#L262-L280)。
+对应代码见 [auth.c · auth_worker L1008–1098](../src/archive/auth.c#L1008-L1098) · [auth.c · auth_start L1100–1129](../src/archive/auth.c#L1100-L1129) · [auth.c · auth_health L1227–1236](../src/archive/auth.c#L1227-L1236) · [server.c · wait_for_auth L262–280](../src/gateway/server.c#L262-L280)。
 
 #### 3.6 用户到底要填哪些资料？这些资料在哪一步使用？
 
@@ -495,7 +495,7 @@ JSESSIONID 像平台发给终端的临时通行证，不需要用户抄进配置
 
 六项不参与签名的资料仍是登录和播放所需的信息。它们像信封上的投递信息，不在封签里，却不能省略。stb_ip 不是 lan_ip 的另一个名字，serterminalno、easip 和 networkid 也不是同一个参数；型号与 UA 不能互相代替。
 
-对应代码见 [auth.c · try_auth_dynamic L820–902](../src/archive/auth.c#L820-L902) · [auth.c · finish_login L715–818](../src/archive/auth.c#L715-L818)。
+对应代码见 [auth.c · try_auth_dynamic L823–905](../src/archive/auth.c#L823-L905) · [auth.c · finish_login L718–821](../src/archive/auth.c#L718-L821)。
 
 对应代码见 [config.c · parse L122–234](../src/config/config.c#L122-L234)。
 
@@ -1000,7 +1000,7 @@ lan=192.168.18.0/24
 | [`timeout` L92–94](../config/defaults.conf#L92-L94) | **网络读写超时秒数**  例如 12。线路慢时可适当延长。 范围 1 至 180。 默认 `12`。不增加单次缓冲，延长慢连接持有内存的时间。 [transport.c L40–164](../src/stream/transport.c#L40-L164) |
 | [`refresh` L96–98](../config/defaults.conf#L96-L98) | **频道刷新间隔秒数**  例如 21600 等于 6 小时，无人观看也会刷新。 范围 1 至 604800。 默认 `21600`。刷新时新旧目录短暂共存，索引下载最多 1 MiB，缩短间隔增加网络和 CPU 开销。 [timer.c L28–84](../src/scheduler/timer.c#L28-L84) |
 | [`net_retry` L100–102](../config/defaults.conf#L100-L102) | **网络失败重试秒数**  例如 60，失败后等一分钟再试。鉴权时遇到网络故障也用这个间隔。 范围 1 至 86400。 默认 `60`。不额外分配常驻缓存。 [timer.c L8–12](../src/scheduler/timer.c#L8-L12) |
-| [`operator_retry` L104–106](../config/defaults.conf#L104-L106) | **挑战鉴权被拒后的重试秒数**  例如 900，运营商明确拒绝后等 15 分钟，不要频繁尝试登录。 范围 1 至 86400。 默认 `900`。失败重试只保留状态，不保存额外请求内容。 [auth.c L1001–1090](../src/archive/auth.c#L1001-L1090) |
+| [`operator_retry` L104–106](../config/defaults.conf#L104-L106) | **挑战鉴权被拒后的重试秒数**  例如 900，运营商明确拒绝后等 15 分钟，不要频繁尝试登录。 范围 1 至 86400。 默认 `900`。失败重试只保留状态，不保存额外请求内容。 [auth.c L1008–1098](../src/archive/auth.c#L1008-L1098) |
 
 ##### 台标
 
@@ -1046,8 +1046,8 @@ lan=192.168.18.0/24
 |---|---|
 | [`user_id` L6–8](../config/user.conf.example#L6-L8) | **用户编号**　区分哪一户开通了电视业务。仅保存一个定长字符串，运行时不写闪存。 [config.c L122–234](../src/config/config.c#L122-L234) |
 | [`stbid` L10–12](../config/user.conf.example#L10-L12) | **机顶盒编号**　区分哪一台设备在使用业务。仅保存一个定长字符串，运行时不写闪存。 [config.c L122–234](../src/config/config.c#L122-L234) |
-| [`stbtype` L14–16](../config/user.conf.example#L14-L16) | **机顶盒型号**　取挑战和门户激活请求中的型号原值；不参与加密签名。仅保存一个定长字符串，运行时不写闪存。 [auth.c L820–902](../src/archive/auth.c#L820-L902) |
-| [`stb_ua` L18–20](../config/user.conf.example#L18-L20) | **机顶盒 User-Agent**　抓包请求头中的完整 User-Agent，用于平台 HTTP 和 RTSP 请求；不参与加密签名。仅保存一个定长字符串，运行时随 HTTP 头和临时媒体配置使用。 [auth.c L660–664](../src/archive/auth.c#L660-L664) |
+| [`stbtype` L14–16](../config/user.conf.example#L14-L16) | **机顶盒型号**　取挑战和门户激活请求中的型号原值；不参与加密签名。仅保存一个定长字符串，运行时不写闪存。 [auth.c L823–905](../src/archive/auth.c#L823-L905) |
+| [`stb_ua` L18–20](../config/user.conf.example#L18-L20) | **机顶盒 User-Agent**　抓包请求头中的完整 User-Agent，用于平台 HTTP 和 RTSP 请求；不参与加密签名。仅保存一个定长字符串，运行时随 HTTP 头和临时媒体配置使用。 [auth.c L663–667](../src/archive/auth.c#L663-L667) |
 | [`lan_ip` L22–24](../config/user.conf.example#L22-L24) | **机顶盒局域网 IPv4**　设备在家里网络中的地址。仅保存一个定长字符串，不修改系统网络。 [config.c L122–234](../src/config/config.c#L122-L234) |
 | [`mac` L26–28](../config/user.conf.example#L26-L28) | **机顶盒网卡地址**　用来标识设备的网卡。仅保存一个定长字符串，运行时不写闪存。 [config.c L122–234](../src/config/config.c#L122-L234) |
 | [`stb_ip` L30–32](../config/user.conf.example#L30-L32) | **机顶盒业务 IPv4**　不参与加密签名。按抓包中登录表单的 StbIP 如实填写。仅保存一个定长字符串，不修改设备网卡或系统路由。 [config.c L122–234](../src/config/config.c#L122-L234) |
@@ -1125,7 +1125,7 @@ Linux 上，网关先按原规则检查请求地址、HTTP 响应和首个 188 �
 | 鉴权、回看目录和录制 | 登录线程等待定时唤醒，回看目录逐台查询。保留网络失败 60 秒、平台拒绝 900 秒的重试间隔。录制任务分批启动，先减每个任务的分片数，避免同时向平台索取过多回看地址。 |
 | 取节目单时切台失败 | `aux_clients` 只抬高总连接上限，节目单和台标也可能占满全部连接。降低它不能单独限制压缩任务。现有并发限制按路数和频道名判断，不会依据 CPU 占用自动降载。 |
 
-对应代码见 [timer.c · scheduler L28–84](../src/scheduler/timer.c#L28-L84) · [guide.c · from_days L115–173](../src/epg/guide.c#L115-L173) · [logo.c · logo_get L145–164](../src/logo/logo.c#L145-L164) · [auth.c · auth_worker L1001–1090](../src/archive/auth.c#L1001-L1090) · [catchup.c · archive_worker L198–232](../src/archive/catchup.c#L198-L232) · [server.c · serve L282–408](../src/gateway/server.c#L282-L408)。
+对应代码见 [timer.c · scheduler L28–84](../src/scheduler/timer.c#L28-L84) · [guide.c · from_days L115–173](../src/epg/guide.c#L115-L173) · [logo.c · logo_get L145–164](../src/logo/logo.c#L145-L164) · [auth.c · auth_worker L1008–1098](../src/archive/auth.c#L1008-L1098) · [catchup.c · archive_worker L198–232](../src/archive/catchup.c#L198-L232) · [server.c · serve L282–408](../src/gateway/server.c#L282-L408)。
 
 **下一步优先测什么？** 先在真机同时播放 4K、打开节目单并切台，记录每秒吞吐、CPU 空闲、软中断和切台时间。若多份节目单同时压缩造成卡顿，优先单独限制并行压缩数，给播放留连接。64 MiB 档仍建议错开客户端更新。回看目录、频道号和播放列表也有重复查表，但 118 个频道的规模下应先测量再引入索引。
 
@@ -1272,7 +1272,7 @@ python3 ~/iptv-gateway/deploy/macos/service.py status
 
 `check` 只核对本地格式，启动后还要看 `auth=ready`。只改完文件而不重启，正在运行的进程不会重新读入认证资料。
 
-对应代码见 [config.c · parse L122–234](../src/config/config.c#L122-L234) · [config.c · configure L346–442](../src/config/config.c#L346-L442) · [auth.c · try_auth_dynamic L820–902](../src/archive/auth.c#L820-L902) · [auth.c · finish_login L715–818](../src/archive/auth.c#L715-L818)。
+对应代码见 [config.c · parse L122–234](../src/config/config.c#L122-L234) · [config.c · configure L346–442](../src/config/config.c#L346-L442) · [auth.c · try_auth_dynamic L823–905](../src/archive/auth.c#L823-L905) · [auth.c · finish_login L718–821](../src/archive/auth.c#L718-L821)。
 
 #### 10.3 频道、节目单和台标拿到了什么？
 
