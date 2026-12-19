@@ -231,8 +231,14 @@ static int guide_header(int fd, bool gzip) {
 }
 // One producer per address family. Never hold the slot lock during socket I/O.
 // Readers retain their snapshot even if a refresh publishes a newer one.
-#ifndef GW_ROUTER
+#if defined(GW_ROUTER_GUIDE_CACHE)
+#define GUIDE_LIMIT (1024U * 1024)
+#define GUIDE_LEVEL 1
+#elif !defined(GW_ROUTER)
 #define GUIDE_LIMIT (2U * 1024 * 1024)
+#define GUIDE_LEVEL 3
+#endif
+#ifdef GUIDE_LIMIT
 typedef struct {
   unsigned refs;
   size_t size;
@@ -262,7 +268,7 @@ static void send_body(int fd, Slot *slot, Body *body) {
 typedef struct {
   int fd;
   gzFile file;
-#ifndef GW_ROUTER
+#ifdef GUIDE_LIMIT
   Slot *slot;
   Body *body;
   unsigned capacity;
@@ -270,7 +276,7 @@ typedef struct {
 #endif
 } Output;
 
-#ifndef GW_ROUTER
+#ifdef GUIDE_LIMIT
 // A guide larger than the cache limit keeps streaming without another pass.
 static int compress_part(Output *out, const char *s, size_t n, int flush) {
   z_stream *z = &out->stream;
@@ -307,7 +313,7 @@ static int compress_part(Output *out, const char *s, size_t n, int flush) {
 static int emit(Output *out, const char *s, size_t n) {
   if (!n)
     return 0;
-#ifndef GW_ROUTER
+#ifdef GUIDE_LIMIT
   if (out->body)
     return compress_part(out, s, n, Z_NO_FLUSH);
 #endif
@@ -385,7 +391,7 @@ void guide_get(int fd, bool gzip, bool v6) {
     return;
   }
   Output out = {.fd = fd};
-#ifndef GW_ROUTER
+#ifdef GUIDE_LIMIT
   uint64_t revision = 0;
   if (gzip) {
     Slot *slot = &slots[v6];
@@ -409,10 +415,10 @@ void guide_get(int fd, bool gzip, bool v6) {
   Catalog *list = catalog_acquire();
   if (!f || !list || !list->row)
     goto fail;
-#ifndef GW_ROUTER
+#ifdef GUIDE_LIMIT
   if (gzip) {
     out.body = malloc(sizeof(Body) + GUIDE_LIMIT);
-    if (out.body && deflateInit2(&out.stream, 3, Z_DEFLATED, 15 + 16, 8,
+    if (out.body && deflateInit2(&out.stream, GUIDE_LEVEL, Z_DEFLATED, 15 + 16, 8,
                                  Z_DEFAULT_STRATEGY) == Z_OK) {
       out.stream.next_out = out.body->data;
       out.capacity = out.stream.avail_out = GUIDE_LIMIT;
@@ -464,7 +470,7 @@ void guide_get(int fd, bool gzip, bool v6) {
     gzclose(out.file);
   goto done;
 fail:
-#ifndef GW_ROUTER
+#ifdef GUIDE_LIMIT
   if (out.slot)
     pthread_mutex_unlock(&out.slot->lock);
 #endif

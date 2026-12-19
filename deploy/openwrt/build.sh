@@ -45,9 +45,11 @@ if [[ "$1" == *-bcm53xx-generic_* ]]; then
   tar -czf "/out/iptv-gateway-k2pb1-$arch.tar.gz" -C "$pkg" usr etc
   exit 0
 fi
+version=$(awk '/^project\(iptv_gateway VERSION/ {print $3}' /tree/CMakeLists.txt)
+test -n "$version"
 cat > "$pkg/CONTROL/control" <<EOF
 Package: iptv-gateway
-Version: 1.2.0-1
+Version: ${version}-1
 Architecture: $arch
 Section: net
 Priority: optional
@@ -56,4 +58,4 @@ Description: Dual-stack IPTV gateway with private media backend
 EOF
 export SOURCE_DATE_EPOCH=1704067200
 scripts/ipkg-build "$pkg" /out
-tar -xOzf /out/iptv-gateway_1.2.0-1_*.ipk ./data.tar.gz | tar tzf -
+tar -xOzf /out/iptv-gateway_${version}-1_*.ipk ./data.tar.gz | tar tzf -

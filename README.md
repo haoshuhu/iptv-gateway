@@ -146,6 +146,8 @@ tv6.example.org {
 
 **先按用途选并发。** 只在家看电视的电脑可从 `clients=2`、`uhd_clients=1` 开始。专门录制的电脑可保留桌面版 `clients=80`、`uhd_clients=0`，按实际带宽限制录制器的分片并发。80 路只验证了模拟连接，真实线路验证了两路同时下载。M1 单路 4K 中转对照测试中，调整本地收发缓冲后，单核 CPU 占用从 5.71% 降到 4.58%，详见 [Mac 对照与后台任务开销](docs/IPTV-TECH-SHARE.md#mac-上多走一步也有代价吗)。
 
+K2P B1 的 128 MiB 档按需复用压缩节目单，IPv4、IPv6 各最多缓存 1 MiB，不写闪存。小米 mini 的 64 MiB 档继续按请求压缩。Mac 的本机套接字调整只用于 macOS，K2P 继续使用 Linux `splice`。
+
 K2P B1 使用 `arm_cortex-a9` 静态压缩包，小米路由 mini 使用 `mipsel_24kc` IPK。两者默认各允许 2 路连接，其中超高清限 1 路。K2P B1 单路 4K 直播实测 CPU 忙 76.3%，同时再看一路高清约 89.2%。兼做主路由时建议 `clients=1` 起步。小米 mini 建议先试一路高清，性能须在本机验证。参见[安装步骤](docs/IPTV-TECH-SHARE.md#openwrt-路由器)和[单核 CPU 实测](docs/IPTV-TECH-SHARE.md#为什么还有空闲内存电视却卡了)。
 
 必须先在本机完成 `user.conf`，否则路由器上的服务不会开放端口。初始化生成的个人字段为空，注释中保留了虚构的格式示例。
@@ -248,7 +250,7 @@ git submodule status
 | `tests/forward.py`          | 验证 HTTPS 代理与双栈网关入口的连接        |
 | `tests/integration.py`      | 离线验证网关的配置、频道、媒体和双栈接口         |
 | `tests/media-timeout.patch` | 给媒体测试使用的超时时间补丁               |
-| `tests/router.py`           | 模拟 64 MiB 设备、并发播放和内存采样       |
+| `tests/router.py`           | 模拟 64、128 MiB 设备、并发播放和内存采样       |
 | `tests/rtsp.py`             | 验证媒体组件对 RTSP 和两种 ZX 封装的处理    |
 | `tests/unit.c`              | 检查时间、索引和频道号等纯逻辑              |
 
@@ -263,7 +265,7 @@ git submodule status
 | `dist/openwrt-k2pb1-128mib/` | K2P B1，arm_cortex-a9 静态 tar.gz | 128 MiB |
 | `dist/openwrt-mt7620-64mib/` | 小米路由 mini，mipsel_24kc IPK | 64 MiB |
 
-桌面包的 `bin/` 存放相互配套的 `iptv-gateway` 和 `rtp2httpd`，`share/iptv-gateway/LICENSES/` 存放第三方许可。路由器包另带 procd 服务脚本。发布时在 Apple Silicon Mac 准备 Rosetta、Docker 和两个架构的构建镜像，运行 `tools/release.sh`。六个安装包与摘要放入 `dist/v1.2.0/`，在该目录执行 `shasum -a 256 -c SHA256SUMS` 复核。
+桌面包的 `bin/` 存放相互配套的 `iptv-gateway` 和 `rtp2httpd`，`share/iptv-gateway/LICENSES/` 存放第三方许可。路由器包另带 procd 服务脚本。发布时在 Apple Silicon Mac 准备 Rosetta、Docker 和两个架构的构建镜像，运行 `tools/release.sh`。六个安装包与摘要放入 `dist/v1.2.1/`，在该目录执行 `shasum -a 256 -c SHA256SUMS` 复核。
 
 同一系统、同一 CPU 架构及 ABI 兼容的设备可以使用同一套二进制。64、128、256 MiB 是 `init` 生成配置时采用的默认策略。相同目标按不同档位编译，嵌入的配置内容会变，所以主程序的文件摘要可能不同。运行时使用设备上已有的 `defaults.conf`，换包或再次运行 `init` 会保留原配置。内存较大的同目标路由器可以安装 64 MiB 包，按需调整配置。较小设备应选保守设置，实际用量还取决于码率、同时播放路数和系统余量。
 

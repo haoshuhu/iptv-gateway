@@ -628,11 +628,11 @@ EPG 就是电子节目指南。每天默认 04:30，程序取一份频道目录�
 
 对应代码见 [guide.c · day_address L27–51](../src/epg/guide.c#L27-L51) · [guide.c · write_programmes L63–101](../src/epg/guide.c#L63-L101) · [guide.c · emit_day L102–114](../src/epg/guide.c#L102-L114) · [guide.c · from_days L115–173](../src/epg/guide.c#L115-L173) · [guide.c · inspect L175–205](../src/epg/guide.c#L175-L205) · [guide.c · guide_build L207–223](../src/epg/guide.c#L207-L223)。
 
-两台电视同时索取同一份节目单，就像两个人要同一张时刻表。网关需要根据访问地址，把台标链接改成各自能用的地址。请求 `/epgiptv.xml` 时会边解压边改写。请求 `/epgiptv.gz` 时，桌面版先做好一份压缩结果，同一入口随后到达的请求复用这份结果。即使几台电视同时打开，也只需压缩一次。
+两台电视同时索取同一份节目单，就像两个人要同一张时刻表。网关需要根据访问地址，把台标链接改成各自能用的地址。请求 `/epgiptv.xml` 时会边解压边改写。请求 `/epgiptv.gz` 时，桌面版及 128、256 MiB 路由器档先做好一份压缩结果，同一入口随后到达的请求复用这份结果。即使几台电视同时打开，也只需压缩一次。
 
-IPv4 和 IPv6 分开保存，避免把附有令牌的外网台标链接交给内网客户端。每次访问仍先做权限检查。访问地址改变、节目单更新或频道表重新发布，下一次访问会重新生成。下载中的旧副本会等最后一个读者离开再释放。缓存只在内存里，每个入口最多保留 2 MiB，超出时直接分段发送。OpenWrt 保留低内存的流式压缩路径。
+IPv4 和 IPv6 分开保存，避免把附有令牌的外网台标链接交给内网客户端。每次访问仍先做权限检查。访问地址改变、节目单更新或频道表重新发布，下一次访问会重新生成。下载中的旧副本会等最后一个读者离开再释放。缓存只在内存里，桌面版每个入口最多保留 2 MiB，128、256 MiB 路由器档每个入口最多保留 1 MiB。超过容量时分段发送，不保留超大的结果。小米 mini 的 64 MiB 档始终使用流式压缩，不增加常驻缓存。
 
-对应代码见 [guide.c · guide_get L381–476](../src/epg/guide.c#L381-L476) · [guide.c · emit L307–316](../src/epg/guide.c#L307-L316) · [guide.c · render_guide L317–379](../src/epg/guide.c#L317-L379) · [guide.c · compress_part L275–305](../src/epg/guide.c#L275-L305) · [guide.c · send_body L253–259](../src/epg/guide.c#L253-L259)。
+对应代码见 [guide.c · guide_get L387–482](../src/epg/guide.c#L387-L482) · [guide.c · emit L313–322](../src/epg/guide.c#L313-L322) · [guide.c · render_guide L323–385](../src/epg/guide.c#L323-L385) · [guide.c · compress_part L281–311](../src/epg/guide.c#L281-L311) · [guide.c · send_body L259–265](../src/epg/guide.c#L259-L265)。
 
 #### 凌晨更新到一半断网，早上还有节目单吗？
 
@@ -669,7 +669,7 @@ Git 子模块可以理解为在工程里附上两张软件的版本卡。卡上�
 
 先看 `git submodule status` 的两个提交号。CMake 在构建目录复制媒体源码，按文件名顺序严格套用补丁，任何一处应用失败就停止配置。这样 `git diff --submodule=log` 展示版本变更，`third_party/patches/rtp2httpd` 展示本地修改。切勿只改 `build/release/media-src`，下次配置会重建该目录。
 
-对应代码见 [.gitmodules L1–6](../.gitmodules#L1-L6) · [CMakeLists.txt L20–55](../CMakeLists.txt#L20-L55)。
+对应代码见 [.gitmodules L1–6](../.gitmodules#L1-L6) · [CMakeLists.txt L14–58](../CMakeLists.txt#L14-L58)。
 
 #### rtp2httpd v3.17.2，负责媒体接收
 
@@ -734,12 +734,12 @@ Git 子模块可以理解为在工程里附上两张软件的版本卡。卡上�
 | ----- | -------------------------------------- | ------------------------------ |
 | 抓取和写入 | `gzopen`、`gzputs`、`gzprintf`、`gzclose` | 按频道、节目逐条写入，文件压缩等级 6            |
 | 校验和恢复 | `gzopen`、`gzgets`、`gzclose`            | 按行检查频道、节目和结束标签                 |
-| 回复播放器 | `gzread`、`gzeof`、`deflateInit2`、`deflate`、`deflateEnd` | 分块读取，桌面用等级 3 压缩并按入口复用 |
-| 流式输出 | `gzdopen`、`gzwrite`、`gzclose` | 路由器和桌面缓存分配失败时用等级 1 直接发送 |
+| 回复播放器 | `gzread`、`gzeof`、`deflateInit2`、`deflate`、`deflateEnd` | 桌面用等级 3，128、256 MiB 路由器档用等级 1，按入口复用 |
+| 流式输出 | `gzdopen`、`gzwrite`、`gzclose` | 64 MiB 路由器或缓存分配失败时用等级 1 直接发送 |
 
 静态库里还有 `deflate`、`inflate` 和 `crc32` 等内部实现。网关在上述位置直接使用 gzip 接口，没有在自研节目单代码中直接调用 `compress`、`uncompress` 或 `inflateBack`。发布时保留 [rtp2httpd 许可](../LICENSES/rtp2httpd.txt)、[zlib 许可](../LICENSES/zlib.txt) 和相应源码、构建方式及补丁。
 
-对应代码见 [guide.c · from_days L115–173](../src/epg/guide.c#L115-L173) · [guide.c · inspect L175–205](../src/epg/guide.c#L175-L205) · [guide.c · guide_get L381–476](../src/epg/guide.c#L381-L476) · [third_party/zlib/zlib.h L1308](https://github.com/madler/zlib/blob/51b7f2abdade71cd9bb0e7a373ef2610ec6f9daf/zlib.h#L1308) · [third_party/zlib/zlib.h L1345](https://github.com/madler/zlib/blob/51b7f2abdade71cd9bb0e7a373ef2610ec6f9daf/zlib.h#L1345) · [third_party/zlib/zlib.h L1395](https://github.com/madler/zlib/blob/51b7f2abdade71cd9bb0e7a373ef2610ec6f9daf/zlib.h#L1395) · [third_party/zlib/zlib.h L1451](https://github.com/madler/zlib/blob/51b7f2abdade71cd9bb0e7a373ef2610ec6f9daf/zlib.h#L1451) · [third_party/zlib/zlib.h L1471](https://github.com/madler/zlib/blob/51b7f2abdade71cd9bb0e7a373ef2610ec6f9daf/zlib.h#L1471) · [third_party/zlib/zlib.h L1486](https://github.com/madler/zlib/blob/51b7f2abdade71cd9bb0e7a373ef2610ec6f9daf/zlib.h#L1486) · [third_party/zlib/zlib.h L1494](https://github.com/madler/zlib/blob/51b7f2abdade71cd9bb0e7a373ef2610ec6f9daf/zlib.h#L1494) · [third_party/zlib/zlib.h L1634](https://github.com/madler/zlib/blob/51b7f2abdade71cd9bb0e7a373ef2610ec6f9daf/zlib.h#L1634)。
+对应代码见 [guide.c · from_days L115–173](../src/epg/guide.c#L115-L173) · [guide.c · inspect L175–205](../src/epg/guide.c#L175-L205) · [guide.c · guide_get L387–482](../src/epg/guide.c#L387-L482) · [third_party/zlib/zlib.h L1308](https://github.com/madler/zlib/blob/51b7f2abdade71cd9bb0e7a373ef2610ec6f9daf/zlib.h#L1308) · [third_party/zlib/zlib.h L1345](https://github.com/madler/zlib/blob/51b7f2abdade71cd9bb0e7a373ef2610ec6f9daf/zlib.h#L1345) · [third_party/zlib/zlib.h L1395](https://github.com/madler/zlib/blob/51b7f2abdade71cd9bb0e7a373ef2610ec6f9daf/zlib.h#L1395) · [third_party/zlib/zlib.h L1451](https://github.com/madler/zlib/blob/51b7f2abdade71cd9bb0e7a373ef2610ec6f9daf/zlib.h#L1451) · [third_party/zlib/zlib.h L1471](https://github.com/madler/zlib/blob/51b7f2abdade71cd9bb0e7a373ef2610ec6f9daf/zlib.h#L1471) · [third_party/zlib/zlib.h L1486](https://github.com/madler/zlib/blob/51b7f2abdade71cd9bb0e7a373ef2610ec6f9daf/zlib.h#L1486) · [third_party/zlib/zlib.h L1494](https://github.com/madler/zlib/blob/51b7f2abdade71cd9bb0e7a373ef2610ec6f9daf/zlib.h#L1494) · [third_party/zlib/zlib.h L1634](https://github.com/madler/zlib/blob/51b7f2abdade71cd9bb0e7a373ef2610ec6f9daf/zlib.h#L1634)。
 
 ---
 
@@ -768,7 +768,7 @@ GW="$PWD/build/release/iptv-gateway"
 
 `init` 在选定的配置目录中补齐缺失文件。下面说明各平台默认会选哪个目录，以及系统服务如何指定目录。
 
-对应代码见 [tools/build.sh L1–17](../tools/build.sh#L1-L17) · [tools/embed.py L1–48](../tools/embed.py#L1-L48) · [CMakeLists.txt L51–90](../CMakeLists.txt#L51-L90) · [main.c · main L109–148](../src/main.c#L109-L148) · [config.c · init_config L54–72](../src/config/config.c#L54-L72)。
+对应代码见 [tools/build.sh L1–17](../tools/build.sh#L1-L17) · [tools/embed.py L1–48](../tools/embed.py#L1-L48) · [CMakeLists.txt L54–93](../CMakeLists.txt#L54-L93) · [main.c · main L109–148](../src/main.c#L109-L148) · [config.c · init_config L54–72](../src/config/config.c#L54-L72)。
 
 #### 各平台的配置存在哪里
 
@@ -864,7 +864,7 @@ tools/openwrt.sh mt7620
 tar -xzf /tmp/iptv-gateway-k2pb1-arm_cortex-a9.tar.gz -C /
 
 # 小米路由 mini
-opkg install /tmp/xiaomi-mini-iptv-gateway_1.2.0-1_mipsel_24kc.ipk
+opkg install /tmp/xiaomi-mini-iptv-gateway_1.2.1-1_mipsel_24kc.ipk
 ```
 
 两种设备安装后均执行以下步骤。已有配置会保留，升级时请自行核对 `clients`、`uhd_clients` 和 `logo_max_bytes`。
@@ -881,7 +881,7 @@ iptv-gateway status
 
 路由器由 procd 看护，重启用 `/etc/init.d/iptv-gateway restart`。`init` 创建的配置在 `/etc/iptv-gateway`，建议自行加密备份。程序内有定时任务，无需再加 cron。系统日志若另行配置为写入闪存，仍会产生写入。
 
-对应代码见 [tools/get-sdk.sh L1–12](../tools/get-sdk.sh#L1-L12) · [deploy/openwrt/sdk.lock L1–5](../deploy/openwrt/sdk.lock#L1-L5) · [tools/openwrt.sh L1–15](../tools/openwrt.sh#L1-L15) · [deploy/openwrt/build.sh L1–59](../deploy/openwrt/build.sh#L1-L59) · [deploy/openwrt/iptv-gateway.init L1–14](../deploy/openwrt/iptv-gateway.init#L1-L14)。
+对应代码见 [tools/get-sdk.sh L1–12](../tools/get-sdk.sh#L1-L12) · [deploy/openwrt/sdk.lock L1–5](../deploy/openwrt/sdk.lock#L1-L5) · [tools/openwrt.sh L1–15](../tools/openwrt.sh#L1-L15) · [deploy/openwrt/build.sh L1–61](../deploy/openwrt/build.sh#L1-L61) · [deploy/openwrt/iptv-gateway.init L1–14](../deploy/openwrt/iptv-gateway.init#L1-L14)。
 
 #### 电脑上能看，换成客厅电视或外面的手机，地址怎么填？
 
@@ -1015,7 +1015,7 @@ lan=192.168.18.0/24
 
 | 参数与模板行 | 怎么选，影响什么 |
 |---|---|
-| [`epg_hour` L127–129](../config/defaults.conf#L127-L129) | **节目单更新时间的小时**  例如 4，配合下一项表示凌晨四点半。 范围 0 至 23。 默认 `4`。更新时 gzip 新旧文件短暂共存，建议避开观看高峰。桌面版按需缓存压缩响应，IPv4 和 IPv6 各最多 2 MiB，更新时正在发送的旧副本可短暂保留。路由器不加此缓存。 [timer.c L13–25](../src/scheduler/timer.c#L13-L25) |
+| [`epg_hour` L127–129](../config/defaults.conf#L127-L129) | **节目单更新时间的小时**  例如 4，配合下一项表示凌晨四点半。 范围 0 至 23。 默认 `4`。更新时 gzip 新旧文件短暂共存，建议避开观看高峰。压缩响应按 IPv4、IPv6 各缓存一份，桌面版每份最多 2 MiB，128/256 MiB 路由器每份最多 1 MiB，64 MiB 档不缓存。更新时正在发送的旧副本可短暂保留。 [timer.c L13–25](../src/scheduler/timer.c#L13-L25) |
 | [`epg_minute` L131–133](../config/defaults.conf#L131-L133) | **节目单更新时间的分钟**  例如 30，与上一项一起使用。 范围 0 至 59。 默认 `30`。时间本身无额外内存开销。 [timer.c L13–25](../src/scheduler/timer.c#L13-L25) |
 | [`epg_retry` L135–137](../config/defaults.conf#L135-L137) | **节目单失败重试秒数**  例如 600 表示等 10 分钟。 范围 1 至 86400。 默认 `600`。间隔过短增加网络和 CPU 开销。 [timer.c L28–84](../src/scheduler/timer.c#L28-L84) |
 | [`epg_deadline` L139–141](../config/defaults.conf#L139-L141) | **单次节目单更新期限秒数**  例如 900 表示 15 分钟，超期保留原节目单。 范围 1 至 7200。 默认 `900`。限制更新工作区占用时长。 [guide.c L115–173](../src/epg/guide.c#L115-L173) |
@@ -1111,7 +1111,7 @@ Linux 上，网关先按原规则检查请求地址、HTTP 响应和首个 188 �
 
 这轮 4K 直播的服务端 CPU 时间约少了 20%，高清变化很小。4K 首包均值多约 2 毫秒，样本不足以判定启动延迟有稳定变化。节目单测试逐批核对压缩结果并解压对照 XML。另用一份压缩后超过 2 MiB 的测试节目单核对超限传输。短测不能推算多路长期满载表现。
 
-对应代码见 [transport.c · open_source L40–164](../src/stream/transport.c#L40-L164) · [third_party/patches/rtp2httpd/0005-macos-local-batch.patch L1–16](../third_party/patches/rtp2httpd/0005-macos-local-batch.patch#L1-L16) · [guide.c · guide_get L381–476](../src/epg/guide.c#L381-L476)。
+对应代码见 [transport.c · open_source L40–164](../src/stream/transport.c#L40-L164) · [third_party/patches/rtp2httpd/0005-macos-local-batch.patch L1–16](../third_party/patches/rtp2httpd/0005-macos-local-batch.patch#L1-L16) · [guide.c · guide_get L387–482](../src/epg/guide.c#L387-L482)。
 
 **实际录制是否受影响？** 停用独立的旧服务后，用 tv-recorder 同时下载同一时段的 301 和 658 回看。两次分别耗时 22.64 秒和 22.63 秒，高清文件均为 23,628,216 字节，4K 文件均为 69,196,220 字节，两路均解出视频帧。测试使用临时目录，未触发上传。部署后首轮 301 的 IPv4 直播收到 503，单独重试成功，完整双栈直播和回看复测 8 项通过。此前基线也观察到同样现象，首次组播收包仍需跟踪。
 
@@ -1119,7 +1119,7 @@ Linux 上，网关先按原规则检查请求地址、HTTP 响应和首个 188 �
 
 | 使用场景 | 开销和建议 |
 | --- | --- |
-| 多台电视同时打开节目单 | 桌面客户端优先使用 gzip，可共享同一入口的压缩结果。启用缓存前，M1 上用 55,568 条节目分别连续请求 10 次，平均每份 XML 消耗约 16 毫秒主进程 CPU 时间，gzip 约 32 毫秒。gzip 把约 7.95 MB 减到 0.68 MB，公网仍推荐 gzip。路由器可错开客户端更新时间。 |
+| 多台电视同时打开节目单 | 桌面版及 K2P B1 优先使用 gzip，可共享同一入口的压缩结果。启用缓存前，M1 上用 55,568 条节目分别连续请求 10 次，平均每份 XML 消耗约 16 毫秒主进程 CPU 时间，gzip 约 32 毫秒。gzip 把约 7.95 MB 减到 0.68 MB，公网仍推荐 gzip。路由器可错开客户端更新时间。 |
 | 后台更新节目数据 | 保留 7 天历史，先减未来预告。每日生成文件和每次下载是两笔开销。凌晨 04:30 若也在录制，改到空闲时段。手动刷新会同时触发频道和节目单更新，避免连续点击。 |
 | 打开频道墙 | 台标缓存未命中时排队下载。128 MiB 档保留 2 MiB 足以存放本次样本。64 MiB 档的 512 KiB 在反复浏览全部频道时会频繁淘汰。所有终端都能访问专网才考虑 direct。 |
 | 鉴权、回看目录和录制 | 登录线程等待定时唤醒，回看目录逐台查询。保留网络失败 60 秒、平台拒绝 900 秒的重试间隔。录制任务分批启动，先减每个任务的分片数，避免同时向平台索取过多回看地址。 |
@@ -1127,13 +1127,13 @@ Linux 上，网关先按原规则检查请求地址、HTTP 响应和首个 188 �
 
 对应代码见 [timer.c · scheduler L28–84](../src/scheduler/timer.c#L28-L84) · [guide.c · from_days L115–173](../src/epg/guide.c#L115-L173) · [logo.c · logo_get L145–164](../src/logo/logo.c#L145-L164) · [auth.c · auth_worker L1001–1090](../src/archive/auth.c#L1001-L1090) · [catchup.c · archive_worker L198–232](../src/archive/catchup.c#L198-L232) · [server.c · serve L278–401](../src/gateway/server.c#L278-L401)。
 
-**下一步优先测什么？** 先在真机同时播放 4K、打开节目单并切台，记录每秒吞吐、CPU 空闲、软中断和切台时间。若多份节目单同时压缩造成卡顿，优先单独限制并行压缩数，给播放留连接。路由器没有开启桌面版的压缩结果缓存，避免占用额外内存。回看目录、频道号和播放列表也有重复查表，但 118 个频道的规模下应先测量再引入索引。
+**下一步优先测什么？** 先在真机同时播放 4K、打开节目单并切台，记录每秒吞吐、CPU 空闲、软中断和切台时间。若多份节目单同时压缩造成卡顿，优先单独限制并行压缩数，给播放留连接。64 MiB 档仍建议错开客户端更新。回看目录、频道号和播放列表也有重复查表，但 118 个频道的规模下应先测量再引入索引。
 
 **电脑上同时下载多个节目怎么办？** 一个分片占一路。桌面默认 `clients=80`、`uhd_clients=0`，所有分片共用总额度。以本机 tv-recorder 为例，下载调度同时检查连接数上限 80 和总预算 640。每路高清占 10 个单位，每路超高清占 40 个单位。每个任务高清最多 32 片、超高清最多 8 片。按本机参数调用调度函数，两个一小时高清节目最多同时开 64 路，两个一小时超高清节目最多开 16 路。三个各长 30 分钟的高清节目各用 20 路，预算也够。这里的数字来自调度计算，实际下载还要看线路和机器负载。每个任务分批启动，每批最多 4 路，间隔约 1.5 秒。想让 CPU 留出余量，可把单任务分片上限和总预算一起调低。只降分片数可能让调度器同时放进更多任务。
 
 录制器的播放列表、地址重写和节目单要指向同一个网关。使用本机默认 IPv4 时分别填写 `http://127.0.0.1:31090/playlist.m3u?v=2`、`127.0.0.1:31090`、`http://127.0.0.1:31090/epgiptv.gz`。
 
-对应代码见 [transport.c · relay_local_splice L235–277](../src/stream/transport.c#L235-L277) · [transport.c · relay L280–317](../src/stream/transport.c#L280-L317) · [server.c · handle L69–164](../src/gateway/server.c#L69-L164) · [guide.c · guide_get L381–476](../src/epg/guide.c#L381-L476)。
+对应代码见 [transport.c · relay_local_splice L235–277](../src/stream/transport.c#L235-L277) · [transport.c · relay L280–317](../src/stream/transport.c#L280-L317) · [server.c · handle L69–164](../src/gateway/server.c#L69-L164) · [guide.c · guide_get L387–482](../src/epg/guide.c#L387-L482)。
 
 #### 客厅看直播，卧室看回放，路由器得记住多少东西？
 
@@ -1195,11 +1195,17 @@ Linux 上，网关先按原规则检查请求地址、HTTP 响应和首个 188 �
 
 每一项在 182 个采样点里取最大值。合计先在同一时刻相加，再找峰值。两路同时播放、第三路被拒和三次刷新都符合预期。这些数字只代表这轮短时模拟，实际路由器还要测无线转发、处理器负载和两路高码率节目。详见[本机线路验收](#第四部分-实际测到了什么)。
 
-对应代码见 [tools/router-test.sh L1–19](../tools/router-test.sh#L1-L19) · [router.py · process_pss L71–102](../tests/router.py#L71-L102) · [router.py · sample L105–126](../tests/router.py#L105-L126) · [router.py · exercise L129–257](../tests/router.py#L129-L257)。
+对应代码见 [tools/router-test.sh L1–21](../tools/router-test.sh#L1-L21) · [router.py · process_pss L81–112](../tests/router.py#L81-L112) · [router.py · sample L115–136](../tests/router.py#L115-L136) · [router.py · exercise L139–279](../tests/router.py#L139-L279)。
 
 ---
 
 ## 第四部分 实际测到了什么
+
+### v1.2.1 验收记录（2026 年 12 月 19 日）
+
+- **K2P B1 节目单缓存**。128 MiB 档为 IPv4、IPv6 各保留最多 1 MiB 压缩结果，压缩等级 1；64 MiB 档继续流式压缩。在限制为单核的 ARM64 Linux 容器中，用真实节目单和 150 个频道的播放列表做 5 轮、每轮 4 路并发 `/epgiptv.gz` 请求，累计网关 CPU 时间从 840 毫秒降到 70 毫秒。首轮从约 200 毫秒降到约 80 毫秒，缓存命中后约 4 毫秒。压缩结果逐次解压并与 `/epgiptv.xml` 对照一致。
+- **限额测试**。当前源码的 128 MiB 档在 ARM64 容器通过两路转发、并发节目单和三次刷新，进程分摊内存、运行目录和套接字合计估算峰值为 6.4 MiB。K2P B1 的静态 ARM32 成品也在 128 MiB 容器经 qemu-arm 通过相同功能流程；模拟环境的内存读数包含解释器本身，不用于内存上限判断。小米 mini 的 64 MiB 档测试继续通过。K2P 成品确认编入 `GW_ROUTER_GUIDE_CACHE`，初始化配置为 `clients=2`、`buffers=2048`、`logo_max_bytes=2097152`。
+- **构建与回归**。四种桌面构建的 4 项 ctest 全部通过，Clang 静态分析无输出。两个路由器包均已重新编译，未在实体设备上复测。
 
 ### v1.2.0 验收记录（2026 年 12 月 19 日）
 
@@ -1432,7 +1438,7 @@ IPv6 使用 `http://[::1]:31096/playlist.m3u?token=你的家庭令牌`，从本�
 | `tests/forward.py`          | 验证 HTTPS 代理与双栈网关入口的连接        |
 | `tests/integration.py`      | 离线验证网关的配置、频道、媒体和双栈接口         |
 | `tests/media-timeout.patch` | 给媒体测试使用的超时时间补丁               |
-| `tests/router.py`           | 模拟 64 MiB 设备、并发播放和内存采样       |
+| `tests/router.py`           | 模拟 64、128 MiB 设备、并发播放和内存采样       |
 | `tests/rtsp.py`             | 验证媒体组件对 RTSP 和两种 ZX 封装的处理    |
 | `tests/unit.c`              | 检查时间、索引和频道号等纯逻辑              |
 
@@ -1447,7 +1453,7 @@ IPv6 使用 `http://[::1]:31096/playlist.m3u?token=你的家庭令牌`，从本�
 | `dist/openwrt-k2pb1-128mib/` | K2P B1，arm_cortex-a9 静态 tar.gz | 128 MiB |
 | `dist/openwrt-mt7620-64mib/` | 小米路由 mini，mipsel_24kc IPK | 64 MiB |
 
-桌面包的 `bin/` 存放相互配套的 `iptv-gateway` 和 `rtp2httpd`，`share/iptv-gateway/LICENSES/` 存放第三方许可。路由器包另带 procd 服务脚本。发布时在 Apple Silicon Mac 准备 Rosetta、Docker 和两个架构的构建镜像，运行 `tools/release.sh`。六个安装包与摘要放入 `dist/v1.2.0/`，在该目录执行 `shasum -a 256 -c SHA256SUMS` 复核。
+桌面包的 `bin/` 存放相互配套的 `iptv-gateway` 和 `rtp2httpd`，`share/iptv-gateway/LICENSES/` 存放第三方许可。路由器包另带 procd 服务脚本。发布时在 Apple Silicon Mac 准备 Rosetta、Docker 和两个架构的构建镜像，运行 `tools/release.sh`。六个安装包与摘要放入 `dist/v1.2.1/`，在该目录执行 `shasum -a 256 -c SHA256SUMS` 复核。
 
 同一系统、同一 CPU 架构及 ABI 兼容的设备可以使用同一套二进制。64、128、256 MiB 是 `init` 生成配置时采用的默认策略。相同目标按不同档位编译，嵌入的配置内容会变，所以主程序的文件摘要可能不同。运行时使用设备上已有的 `defaults.conf`，换包或再次运行 `init` 会保留原配置。内存较大的同目标路由器可以安装 64 MiB 包，按需调整配置。较小设备应选保守设置，实际用量还取决于码率、同时播放路数和系统余量。
 

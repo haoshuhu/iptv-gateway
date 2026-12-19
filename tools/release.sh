@@ -16,6 +16,7 @@ case "${1:-build}" in
     tools/linux.sh arm64
     tools/linux.sh amd64
     tools/router-test.sh
+    tools/router-test.sh arm64 128
     MEMORY_PROFILE=128 tools/openwrt.sh k2pb1
     MEMORY_PROFILE=64 tools/openwrt.sh mt7620
     ;;
