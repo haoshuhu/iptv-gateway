@@ -874,7 +874,7 @@ tools/openwrt.sh mt7620
 tar -xzf /tmp/iptv-gateway-k2pb1-arm_cortex-a9.tar.gz -C /
 
 # 小米路由 mini
-opkg install /tmp/xiaomi-mini-iptv-gateway_1.2.3-1_mipsel_24kc.ipk
+opkg install /tmp/xiaomi-mini-iptv-gateway_1.2.4-1_mipsel_24kc.ipk
 ```
 
 两种设备安装后均执行以下步骤。已有配置会保留，升级时请自行核对 `clients`、`uhd_clients` 和 `logo_max_bytes`。
@@ -1211,6 +1211,10 @@ Linux 上，网关先按原规则检查请求地址、HTTP 响应和首个 188 �
 
 ## 第四部分 实际测到了什么
 
+### v1.2.4 EPG 心跳
+
+网关每 15 分钟向 EPG 报到一次，取代定时模拟回看取址。正常情况下每 24 小时重新签名，确认会话失效时立即重新登录。无需修改配置。查看 `/health` 中的 `epg_heartbeats` 和 `auth_age`，可以判断本次登录后有多少次心跳成功，以及会话持续了多久。
+
 ### v1.2.3 回看恢复修复
 
 v1.0.0、v1.1.0、v1.2.0、v1.2.1 和 v1.2.2 共用有缺陷的会话等待逻辑。会话失效后，即使网关已通知登录线程，它也可能继续睡到原定的六小时检查时间。这时直播还在播放，回看标记却全部消失。各平台均建议升级，保留私有配置，替换程序并重启，然后在播放器里刷新订阅。
@@ -1476,7 +1480,7 @@ IPv6 使用 `http://[::1]:31096/playlist.m3u?token=你的家庭令牌`，从本�
 | `dist/openwrt-k2pb1-128mib/` | K2P B1，arm_cortex-a9 静态 tar.gz | 128 MiB |
 | `dist/openwrt-mt7620-64mib/` | 小米路由 mini，mipsel_24kc IPK | 64 MiB |
 
-桌面包的 `bin/` 存放相互配套的 `iptv-gateway` 和 `rtp2httpd`，`share/iptv-gateway/LICENSES/` 存放第三方许可。路由器包另带 procd 服务脚本。发布时在 Apple Silicon Mac 准备 Rosetta、Docker 和两个架构的构建镜像，运行 `tools/release.sh`。六个安装包与摘要放入 `dist/v1.2.3/`，在该目录执行 `shasum -a 256 -c SHA256SUMS` 复核。
+桌面包的 `bin/` 存放相互配套的 `iptv-gateway` 和 `rtp2httpd`，`share/iptv-gateway/LICENSES/` 存放第三方许可。路由器包另带 procd 服务脚本。发布时在 Apple Silicon Mac 准备 Rosetta、Docker 和两个架构的构建镜像，运行 `tools/release.sh`。六个安装包与摘要放入 `dist/v1.2.4/`，在该目录执行 `shasum -a 256 -c SHA256SUMS` 复核。
 
 同一系统、同一 CPU 架构及 ABI 兼容的设备可以使用同一套二进制。64、128、256 MiB 是 `init` 生成配置时采用的默认策略。相同目标按不同档位编译，嵌入的配置内容会变，所以主程序的文件摘要可能不同。运行时使用设备上已有的 `defaults.conf`，换包或再次运行 `init` 会保留原配置。内存较大的同目标路由器可以安装 64 MiB 包，按需调整配置。较小设备应选保守设置，实际用量还取决于码率、同时播放路数和系统余量。
 
