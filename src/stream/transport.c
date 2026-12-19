@@ -209,7 +209,145 @@ int fetch(const char *url, void *out, size_t cap, size_t *len) {
   fclose(s.fp);
   return result;
 }
+/*
+ * Fast path for a local rtp2httpd source (rtp:// or rtsp://).
+ *
+ * The generic relay below parses an HTTP response with stdio, copies every
+ * payload byte into this process, and writes it again to the player.  For a
+ * 4K feed that is an expensive extra hop on a single-core router.  rtp2httpd's
+ * streaming response is close-delimited (no Content-Length/chunked), so after
+ * validating the HTTP header and the first 188-byte TS packet we can splice
+ * the rest from the Unix socket to the client socket without copying it
+ * through user space.  Any response that is not 200 (or a failed request)
+ * follows the same error mapping as the generic path.
+ */
+static int relay_local_splice(int out, const char *url) {
+  bool rtsp = !strncmp(url, "rtsp://", 7);
+  const char *dest = strstr(url, "://") + 3;
+  if (*dest == '@')
+    dest++;
+  char target[4608], request[5000];
+  if (fmt(target, sizeof target, "/%s/%s", rtsp ? "rtsp" : "rtp", dest) < 0) {
+    error_response(out, 400);
+    return -1;
+  }
+  int src = socket_local(cfg.socket, false);
+  if (src < 0) {
+    error_response(out, 502);
+    return -1;
+  }
+  struct timeval tv = {cfg.timeout, 0};
+  setsockopt(src, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
+  setsockopt(src, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof tv);
+  int n = fmt(request, sizeof request,
+              "GET %s HTTP/1.1\r\nHost: localhost\r\nUser-Agent: "
+              "IPTV-Gateway/1\r\nConnection: close\r\n\r\n",
+              target);
+  if (n < 0 || write_all(src, request, (size_t)n)) {
+    close(src);
+    error_response(out, 502);
+    return -1;
+  }
+
+  /* Read exactly the response header (byte-at-a-time so no body is consumed
+   * into a stdio buffer).  rtp2httpd responses are small fixed HTTP headers. */
+  char head[2048];
+  size_t hn = 0;
+  bool header_done = false;
+  while (hn < sizeof head - 1) {
+    char c;
+    ssize_t r = recv(src, &c, 1, 0);
+    if (r == 1) {
+      head[hn++] = c;
+      if (hn >= 4 && !memcmp(head + hn - 4, "\r\n\r\n", 4)) {
+        header_done = true;
+        break;
+      }
+    } else if (r < 0 && errno == EINTR) {
+      continue;
+    } else {
+      break;
+    }
+  }
+  if (!header_done) {
+    close(src);
+    error_response(out, 502);
+    return -1;
+  }
+  head[hn] = 0;
+  int code = 0;
+  if (sscanf(head, "HTTP/%*s %d", &code) != 1)
+    code = 0;
+  if (code != 200) {
+    close(src);
+    error_response(out, code == 503 ? 503 : 502);
+    return -1;
+  }
+
+  char first[188];
+  size_t got = 0;
+  while (got < sizeof first) {
+    ssize_t r = recv(src, first + got, sizeof first - got, 0);
+    if (r > 0) {
+      got += (size_t)r;
+    } else if (r < 0 && errno == EINTR) {
+      continue;
+    } else {
+      break;
+    }
+  }
+  if (got != sizeof first || (unsigned char)first[0] != 0x47) {
+    close(src);
+    error_response(out, 502);
+    return -1;
+  }
+  static const char reply[] =
+      "HTTP/1.1 200 OK\r\nContent-Type: video/mp2t\r\nCache-Control: "
+      "no-store\r\nConnection: close\r\n\r\n";
+  if (write_all(out, reply, sizeof reply - 1) ||
+      write_all(out, first, sizeof first)) {
+    close(src);
+    return -1;
+  }
+
+  int p[2];
+  if (pipe(p)) {
+    close(src);
+    return -1;
+  }
+  fcntl(p[0], F_SETFD, FD_CLOEXEC);
+  fcntl(p[1], F_SETFD, FD_CLOEXEC);
+  for (;;) {
+    if (stopping)
+      break;
+    ssize_t moved = splice(src, NULL, p[1], NULL, 65536, SPLICE_F_MOVE);
+    if (moved > 0) {
+      while (moved > 0) {
+        ssize_t w = splice(p[0], NULL, out, NULL, (size_t)moved, SPLICE_F_MOVE);
+        if (w > 0) {
+          moved -= w;
+        } else if (w < 0 && errno == EINTR) {
+          continue;
+        } else {
+          goto done;
+        }
+      }
+    } else if (moved < 0 && errno == EINTR) {
+      continue;
+    } else {
+      break;
+    }
+  }
+done:
+  close(p[0]);
+  close(p[1]);
+  close(src);
+  return 0;
+}
+
 int relay(int fd, const char *url) {
+  if (!strncmp(url, "rtp://", 6) || !strncmp(url, "rtsp://", 7))
+    return relay_local_splice(fd, url);
   Source s = {0};
   int code = open_source(url, &s);
   if (code != 200) {
