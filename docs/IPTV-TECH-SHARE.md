@@ -139,7 +139,7 @@
 
 播放器只看到两个网络入口，分别给 IPv4 和 IPv6 使用。即便电视用 IPv6 连进来，网关接收直播的一侧仍可以是 IPv4。测试报告中的“双栈”指播放器到网关的这段路。
 
-对应代码见 [media.c · start_media L11–38](../src/stream/media.c#L11-L38) · [server.c · listener L175–204](../src/gateway/server.c#L175-L204) · [server.c · control L205–220](../src/gateway/server.c#L205-L220) · [transport.c · open_source L40–164](../src/stream/transport.c#L40-L164)。
+对应代码见 [media.c · start_media L11–38](../src/stream/media.c#L11-L38) · [server.c · listener L175–208](../src/gateway/server.c#L175-L208) · [server.c · control L209–224](../src/gateway/server.c#L209-L224) · [transport.c · open_source L40–164](../src/stream/transport.c#L40-L164)。
 
 #### 为什么有的资料写在程序里，有的要留在家里？
 
@@ -447,7 +447,7 @@ X-Frame-SessionID: 0123456789ABCDEF0123456789ABCDEF
 
 JSESSIONID 像平台发给终端的临时通行证，不需要用户抄进配置。网关在后台每 6 小时检查会话，每 24 小时尝试更新。更新失败时保留仍有效的会话，按网络或平台拒绝的重试间隔再试。确认会话失效后重新登录。登录、维护会话和读取回看资格都在 `iptv-gateway` 内完成。
 
-对应代码见 [auth.c · auth_worker L1001–1090](../src/archive/auth.c#L1001-L1090) · [auth.c · auth_start L1092–1121](../src/archive/auth.c#L1092-L1121) · [auth.c · auth_health L1209–1218](../src/archive/auth.c#L1209-L1218) · [server.c · wait_for_auth L258–276](../src/gateway/server.c#L258-L276)。
+对应代码见 [auth.c · auth_worker L1001–1090](../src/archive/auth.c#L1001-L1090) · [auth.c · auth_start L1092–1121](../src/archive/auth.c#L1092-L1121) · [auth.c · auth_health L1209–1218](../src/archive/auth.c#L1209-L1218) · [server.c · wait_for_auth L262–280](../src/gateway/server.c#L262-L280)。
 
 #### 3.6 用户到底要填哪些资料？这些资料在哪一步使用？
 
@@ -818,7 +818,7 @@ python3 tools/migrate.py --exe ./build/release/iptv-gateway -C "$HOME/.config/ip
 
 没有 Python 的路由器可先私下备份配置，再在 `/etc/iptv-gateway/user.conf` 末尾分别追加 `stbtype=` 和 `stb_ua=` 两行并填好值。保持目录权限 `0700`、文件权限 `0600`，执行 `iptv-gateway check -C /etc/iptv-gateway` 通过后再启动。
 
-对应代码见 [main.c · run L29–108](../src/main.c#L29-L108) · [server.c · control_request L221–257](../src/gateway/server.c#L221-L257) · [server.c · serve L278–401](../src/gateway/server.c#L278-L401) · [migrate.py · migrate_profile L18–37](../tools/migrate.py#L18-L37) · [migrate.py · upgrade L40–107](../tools/migrate.py#L40-L107)。
+对应代码见 [main.c · run L29–108](../src/main.c#L29-L108) · [server.c · control_request L225–261](../src/gateway/server.c#L225-L261) · [server.c · serve L282–408](../src/gateway/server.c#L282-L408) · [migrate.py · migrate_profile L18–37](../tools/migrate.py#L18-L37) · [migrate.py · upgrade L40–107](../tools/migrate.py#L40-L107)。
 
 #### macOS 和 Linux
 
@@ -931,7 +931,7 @@ lan=192.168.18.0/24
 
 两个地址族共用域名时，外部端口要在两边都可达。若只经 IPv6 后端回源，就配置对应的 `public_base6`。家庭公网地址变化时更新动态 DNS。共享公网 IPv4 没有入站映射时，本户只改端口转发可能仍不通。域名外面能用、屋里失败，要检查路由器回环和内网 DNS。高位端口不能代替访问控制。证书和转发示例见[快速上手](../README.md#公网访问域名和端口转发)。
 
-对应代码见 [config.c · valid_origin L266–311](../src/config/config.c#L266-L311) · [access.c · allowed L27–40](../src/auth/access.c#L27-L40) · [access.c · origin L78–121](../src/auth/access.c#L78-L121) · [config.c · valid_origin L266–311](../src/config/config.c#L266-L311) · [server.c · listener L175–204](../src/gateway/server.c#L175-L204) · [forward.py · forward L57–126](../tests/forward.py#L57-L126)。
+对应代码见 [config.c · valid_origin L266–311](../src/config/config.c#L266-L311) · [access.c · allowed L27–40](../src/auth/access.c#L27-L40) · [access.c · origin L78–121](../src/auth/access.c#L78-L121) · [config.c · valid_origin L266–311](../src/config/config.c#L266-L311) · [server.c · listener L175–208](../src/gateway/server.c#L175-L208) · [forward.py · forward L57–126](../tests/forward.py#L57-L126)。
 
 ### 八、两份配置逐项对照
 
@@ -959,13 +959,13 @@ lan=192.168.18.0/24
 
 | 参数与模板行 | 怎么选，影响什么 |
 |---|---|
-| [`host4` L5–7](../config/defaults.conf#L5-L7) | **家庭 IPv4 地址**  本机用 127.0.0.1。客厅电视也看，就填运行网关那台设备的固定内网地址，示例 host4=192.168.18.200。不要填电视、光猫或公网地址。 默认 `127.0.0.1`。无额外缓存。改成内网地址后监听所有 IPv4 接口，本机仍能用 127.0.0.1。 [server.c L175–204](../src/gateway/server.c#L175-L204) |
+| [`host4` L5–7](../config/defaults.conf#L5-L7) | **家庭 IPv4 地址**  本机用 127.0.0.1。客厅电视也看，就填运行网关那台设备的固定内网地址，示例 host4=192.168.18.200。不要填电视、光猫或公网地址。 默认 `127.0.0.1`。无额外缓存。改成内网地址后监听所有 IPv4 接口，本机仍能用 127.0.0.1。 [server.c L175–208](../src/gateway/server.c#L175-L208) |
 | [`lan` L9–11](../config/defaults.conf#L9-L11) | **家庭允许网段**  只在本机看保留默认。上例若子网掩码是 255.255.255.0，填 lan=192.168.18.0/24。只填一段，程序始终允许回环来源，不用再加 127。 默认 `127.0.0.0/8`。仅保存一个网段。它控制谁能访问，不能代替路由器的防火墙。 [access.c L27–40](../src/auth/access.c#L27-L40) |
-| [`host6` L13–15](../config/defaults.conf#L13-L15) | **IPv6 地址**  本机用 ::1。固定地址举例 2001:db8:18:7:1234:5678:9abc:def0，此时下面两项都留空。想自动寻找地址才清空本项。 默认 `::1`。无额外缓存。除 ::1 以外（包括留空）监听全部 IPv6 接口，播放请求都要令牌。 [server.c L175–204](../src/gateway/server.c#L175-L204) |
+| [`host6` L13–15](../config/defaults.conf#L13-L15) | **IPv6 地址**  本机用 ::1。固定地址举例 2001:db8:18:7:1234:5678:9abc:def0，此时下面两项都留空。想自动寻找地址才清空本项。 默认 `::1`。无额外缓存。除 ::1 以外（包括留空）监听全部 IPv6 接口，播放请求都要令牌。 [server.c L175–208](../src/gateway/server.c#L175-L208) |
 | [`interface` L17–19](../config/defaults.conf#L17-L19) | **自动选择 IPv6 的网卡**  仅在 host6 和 public_base6 都留空时筛选地址。Mac 例如 en0，路由器例如 br-lan，留空检查全部网卡。 默认 留空。只在生成地址时临时读取网卡列表。 [access.c L78–121](../src/auth/access.c#L78-L121) |
 | [`suffix6` L21–23](../config/defaults.conf#L21-L23) | **稳定 IPv6 后缀**  自动选址时可填设备地址最后四组，如 1234:5678:9abc:def0。前缀变化后仍按后半段找已有地址。固定地址不用填，自动模式留空则只找唯一稳定的 /128 地址。 默认 留空。无持久内存增量。 [access.c L78–121](../src/auth/access.c#L78-L121) |
-| [`port4` L25–27](../config/defaults.conf#L25-L27) | **IPv4 服务端口**  例如 31090，播放器中写 http://127.0.0.1:31090/playlist.m3u。 范围 1 至 65535。 默认 `31090`。每个入口使用一个监听套接字。 [server.c L175–204](../src/gateway/server.c#L175-L204) |
-| [`port6` L29–31](../config/defaults.conf#L29-L31) | **IPv6 服务端口**  例如 31096，必须和 port4 不同。所有请求需要令牌。 范围 1 至 65535。 默认 `31096`。每个入口使用一个监听套接字。 [server.c L175–204](../src/gateway/server.c#L175-L204) |
+| [`port4` L25–27](../config/defaults.conf#L25-L27) | **IPv4 服务端口**  例如 31090，播放器中写 http://127.0.0.1:31090/playlist.m3u。 范围 1 至 65535。 默认 `31090`。每个入口使用一个监听套接字。 [server.c L175–208](../src/gateway/server.c#L175-L208) |
+| [`port6` L29–31](../config/defaults.conf#L29-L31) | **IPv6 服务端口**  例如 31096，必须和 port4 不同。所有请求需要令牌。 范围 1 至 65535。 默认 `31096`。每个入口使用一个监听套接字。 [server.c L175–208](../src/gateway/server.c#L175-L208) |
 
 ##### 外部访问地址
 
@@ -985,9 +985,9 @@ lan=192.168.18.0/24
 
 | 参数与模板行 | 怎么选，影响什么 |
 |---|---|
-| [`clients` L49–54](../config/defaults.conf#L49-L54) | **同时播放上限**  直播或回看每条连接占 1 路，分片下载可占多路。K2P B1 建议 2，兼做主路由时可降为 1。 范围 1 至 256。 桌面 `80`，路由器 `2` / `2` / `4`。每个活跃连接预留 256 KiB 线程栈地址空间，实际驻留按需增长，另计媒体和网络缓冲。macOS 每路本机视频中转请求收发缓冲各 128 KiB，实际占用由系统决定。 [server.c L278–401](../src/gateway/server.c#L278-L401) |
+| [`clients` L49–54](../config/defaults.conf#L49-L54) | **同时播放上限**  直播或回看每条连接占 1 路，分片下载可占多路。K2P B1 建议 2，兼做主路由时可降为 1。 范围 1 至 256。 桌面 `80`，路由器 `2` / `2` / `4`。每个活跃连接预留 256 KiB 线程栈地址空间，实际驻留按需增长，另计媒体和网络缓冲。macOS 每路本机视频中转请求收发缓冲各 128 KiB，实际占用由系统决定。 [server.c L282–408](../src/gateway/server.c#L282-L408) |
 | [`uhd_clients` L56–61](../config/defaults.conf#L56-L61) | **超高清连接上限**  包含在总路数内。按频道名中的 4K、8K、UHD 识别，0 表示只受总路数限制。单核路由器建议 1，超限返回 503。 范围 0 至 256。 桌面 `0`，路由器 `1` / `1` / `2`。仅增加一个计数器。Linux 本地媒体加速每路另占一对管道描述符和按需分配的内核管道缓冲，常见容量 64 KiB，取决于内核。 [src/gateway/server.c L139](../src/gateway/server.c#L139) |
-| [`aux_clients` L63–68](../config/defaults.conf#L63-L68) | **非播放连接余量**  给取台标、节目单和健康检查留位置，例如 4。总连接上限为 clients 加本项。 范围 2 至 32。 桌面 `24`，路由器 `4` / `6` / `8`。每增加 1 个活跃请求最多增加一个 256 KiB 线程栈预留。 [server.c L278–401](../src/gateway/server.c#L278-L401) |
+| [`aux_clients` L63–68](../config/defaults.conf#L63-L68) | **非播放连接余量**  给取台标、节目单和健康检查留位置，例如 4。总连接上限为 clients 加本项。 范围 2 至 32。 桌面 `24`，路由器 `4` / `6` / `8`。每增加 1 个活跃请求最多增加一个 256 KiB 线程栈预留。 [server.c L282–408](../src/gateway/server.c#L282-L408) |
 | [`buffers` L70–75](../config/defaults.conf#L70-L75) | **媒体普通缓冲池条数**  例如 1024，网络波动容易卡顿时先检查资源再逐级调高。 范围 128 至 262144。 桌面 `65536`，路由器 `1024` / `2048` / `4096`。每工作进程普通池 1536 字节/条，1024 条上限 1.5 MiB。组播批量池另约 1.5 MiB，控制池和管理结构另计，按需增长。 [media.c L11–38](../src/stream/media.c#L11-L38) |
 | [`workers` L77–79](../config/defaults.conf#L77-L79) | **媒体工作进程数**  例如 1。小路由器保留 1 即可。 范围 1 至 32。 默认 `1`。每增加一个工作进程增加一套独立缓冲池和进程开销，路由器 1024 条档两池约 3 MiB，另计控制池约 384 KiB。 [media.c L11–38](../src/stream/media.c#L11-L38) |
 | [`max_files` L81–83](../config/defaults.conf#L81-L83) | **文件描述符目标上限**  例如 4096，用于打开文件和网络连接，受系统上限约束。 范围 128 至 1048576。 默认 `4096`。调整上限不会预分配等量文件，实际开销取决于系统和活跃连接。 [main.c L29–108](../src/main.c#L29-L108) |
@@ -1125,7 +1125,7 @@ Linux 上，网关先按原规则检查请求地址、HTTP 响应和首个 188 �
 | 鉴权、回看目录和录制 | 登录线程等待定时唤醒，回看目录逐台查询。保留网络失败 60 秒、平台拒绝 900 秒的重试间隔。录制任务分批启动，先减每个任务的分片数，避免同时向平台索取过多回看地址。 |
 | 取节目单时切台失败 | `aux_clients` 只抬高总连接上限，节目单和台标也可能占满全部连接。降低它不能单独限制压缩任务。现有并发限制按路数和频道名判断，不会依据 CPU 占用自动降载。 |
 
-对应代码见 [timer.c · scheduler L28–84](../src/scheduler/timer.c#L28-L84) · [guide.c · from_days L115–173](../src/epg/guide.c#L115-L173) · [logo.c · logo_get L145–164](../src/logo/logo.c#L145-L164) · [auth.c · auth_worker L1001–1090](../src/archive/auth.c#L1001-L1090) · [catchup.c · archive_worker L198–232](../src/archive/catchup.c#L198-L232) · [server.c · serve L278–401](../src/gateway/server.c#L278-L401)。
+对应代码见 [timer.c · scheduler L28–84](../src/scheduler/timer.c#L28-L84) · [guide.c · from_days L115–173](../src/epg/guide.c#L115-L173) · [logo.c · logo_get L145–164](../src/logo/logo.c#L145-L164) · [auth.c · auth_worker L1001–1090](../src/archive/auth.c#L1001-L1090) · [catchup.c · archive_worker L198–232](../src/archive/catchup.c#L198-L232) · [server.c · serve L282–408](../src/gateway/server.c#L282-L408)。
 
 **下一步优先测什么？** 先在真机同时播放 4K、打开节目单并切台，记录每秒吞吐、CPU 空闲、软中断和切台时间。若多份节目单同时压缩造成卡顿，优先单独限制并行压缩数，给播放留连接。64 MiB 档仍建议错开客户端更新。回看目录、频道号和播放列表也有重复查表，但 118 个频道的规模下应先测量再引入索引。
 
@@ -1150,7 +1150,7 @@ Linux 上，网关先按原规则检查请求地址、HTTP 响应和首个 188 �
 
 每条普通缓冲是 1536 字节。64 MiB 档按 `1024 × 1536` 得到 1,572,864 字节。批量池每块 65,536 字节，最多 `max(4, 普通池字节数整除 65536)` 块，该档共 24 块。控制池另计 `256 × 1536 = 384 KiB`。桌面控制池上限 6 MiB。每增加一个工作进程，都增加一套池。元数据、套接字、线程栈、压缩工作区以及其他系统服务仍需内存。每连接的 256 KiB 是线程栈预留空间，不能直接当成物理内存已用量。
 
-对应代码见 [server.c · serve L278–401](../src/gateway/server.c#L278-L401) · [third_party/rtp2httpd/src/buffer_pool.h L9–24](https://github.com/stackia/rtp2httpd/blob/ec7808b813d4595dff890713993bc46b82f72fc2/src/buffer_pool.h#L9-L24) · [third_party/rtp2httpd/src/buffer_pool.c L291–298](https://github.com/stackia/rtp2httpd/blob/ec7808b813d4595dff890713993bc46b82f72fc2/src/buffer_pool.c#L291-L298) · [third_party/rtp2httpd/src/send_queue.c L48–62](https://github.com/stackia/rtp2httpd/blob/ec7808b813d4595dff890713993bc46b82f72fc2/src/send_queue.c#L48-L62)。
+对应代码见 [server.c · serve L282–408](../src/gateway/server.c#L282-L408) · [third_party/rtp2httpd/src/buffer_pool.h L9–24](https://github.com/stackia/rtp2httpd/blob/ec7808b813d4595dff890713993bc46b82f72fc2/src/buffer_pool.h#L9-L24) · [third_party/rtp2httpd/src/buffer_pool.c L291–298](https://github.com/stackia/rtp2httpd/blob/ec7808b813d4595dff890713993bc46b82f72fc2/src/buffer_pool.c#L291-L298) · [third_party/rtp2httpd/src/send_queue.c L48–62](https://github.com/stackia/rtp2httpd/blob/ec7808b813d4595dff890713993bc46b82f72fc2/src/send_queue.c#L48-L62)。
 
 #### 把七天节目单缩成三天，值得吗？
 
