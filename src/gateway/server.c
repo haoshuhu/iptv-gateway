@@ -50,7 +50,7 @@ static void health(int fd, bool http) {
           "d,\"epg_fail\":%d,"
           "\"refreshing\":%d,\"epg_busy\":%d,\"source_age\":%ld,\"epg_age\":%"
           "ld,\"uptime\":%ld,\"v6_ready\":%s,\"archive_status\":\"%s\","
-          "\"auth\":\"%s\",\"auth_ready\":%s,\"auth_age\":%d}\n",
+          "\"auth\":\"%s\",\"auth_ready\":%s,\"auth_age\":%d,\"epg_heartbeats\":%d}\n",
           h.channels && h.media_up && h.programmes && h.auth_ready ? "true" : "false",
           h.channels, h.catchup, h.logos, h.image_count, h.image_bytes,
           h.epg_channels, h.programmes, h.discovered, h.active, h.media_up,
@@ -60,7 +60,7 @@ static void health(int fd, bool http) {
           h.v6_listening && origin(true, host, sizeof host) >= 0 ? "true" : "false",
           source_archive_status(&h), auth_state_name(h.auth_state),
           h.auth_ready ? "true" : "false",
-          h.auth_since ? (int)(now - h.auth_since) : -1);
+          h.auth_since ? (int)(now - h.auth_since) : -1, h.auth_checks);
   if (http)
     response(fd, 200, "application/json", b, n);
   else

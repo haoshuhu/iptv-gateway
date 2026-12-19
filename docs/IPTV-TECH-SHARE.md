@@ -190,7 +190,7 @@ GetAuthInfo('@@00000002<时间戳><序列>')
 
 > **这一步在干嘛**：平台说"证明你是机顶盒，先算个签名给我看"。
 
-对应代码见 [auth.c · try_auth_dynamic L830–912](../src/archive/auth.c#L830-L912)。
+对应代码见 [auth.c · try_auth_dynamic L828–910](../src/archive/auth.c#L828-L910)。
 
 #### 3.2 第二步，本地计算"签名"（Authenticator）—— 核心加密
 
@@ -338,7 +338,7 @@ des_key=13572468
 
 > **这一步在干嘛**：机顶盒本地把"挑战 + 自己的身份 + 密码"用 DES 加密成签名。平台收到后用同样规则验算，对得上就认你是正版机顶盒。**密码就是密钥**，所以这套东西不能外泄。
 
-对应代码见 [auth.c · try_auth_dynamic L830–912](../src/archive/auth.c#L830-L912)。
+对应代码见 [auth.c · try_auth_dynamic L828–910](../src/archive/auth.c#L828-L910)。
 
 ##### 3.2.1 怎么从抓包拿到密钥？（先纠正一个常见误解）
 
@@ -423,7 +423,7 @@ X-Frame-SessionID: 0123456789ABCDEF0123456789ABCDEF
 >
 > **安全观察**：该平台对挑战新鲜度的校验较宽松（实测同一份旧 `Authenticator` 在有效期内可重复使用）。这是平台侧的一个安全弱点，也说明**业务密码属于敏感信息、每户应保持独立**。本文仅作技术记录，不提供利用方法。
 
-对应代码见 [auth.c · try_auth_dynamic L830–912](../src/archive/auth.c#L830-L912)。
+对应代码见 [auth.c · try_auth_dynamic L828–910](../src/archive/auth.c#L828-L910)。
 
 #### 3.4 第四步，完成登录链（拿 EPG 会话）
 
@@ -441,19 +441,23 @@ X-Frame-SessionID: 0123456789ABCDEF0123456789ABCDEF
 
 > **这一步在干嘛**：会员卡只是"身份"，还要在 EPG 系统里"激活"一下，回看接口才认。第 5 步 `funcportalauth.jsp` 是关键，漏了它 TVOD 会返回 200 但空内容。
 
-对应代码见 [auth.c · finish_login L725–828](../src/archive/auth.c#L725-L828)。
+对应代码见 [auth.c · finish_login L723–826](../src/archive/auth.c#L723-L826)。
 
 #### 3.5 会话（JSESSIONID）能活多久？怎么续？
 
-JSESSIONID 像平台发给终端的临时通行证，不需要用户抄进配置。网关在后台每 30 分钟检查会话，每 24 小时尝试更新。更新失败时保留仍有效的会话，按网络或平台拒绝的重试间隔再试。确认会话失效后重新登录；回看取址时被平台判定失效，也会立刻重新登录，不等下一次定时检查。登录、维护会话和读取回看资格都在 `iptv-gateway` 内完成。
+JSESSIONID 像平台发给终端的临时通行证，不需要用户抄进配置。网关登录时先验证能否取到回看地址。之后，报到和换证分开计时。
 
-**为什么直播能看，回看却会消失？** 直播可直接收组播，回看要向平台取播放地址。通行证失效时，网关暂时隐藏回看入口。检查 `/health` 时要一起看 `auth`、`catchup` 和 `archive_status`。登录恢复为 `ready` 后，还要确认回看数量已经恢复，并实际播放一段。30 分钟是网关主动检查的间隔，平台具体多久判定空闲会话失效仍未确定。
+- **每 15 分钟报到一次。** 即使没人看电视，网关也带着当前通行证向 EPG 发送 `GET /iptvepg/datasource/heartbeat.jsp?playingigmp=`。这里的空值与机顶盒抓包一致。平台返回 HTTP 200 且 `returncode` 为 0，才算报到成功。`/health` 里的 `epg_heartbeats` 记录本次登录以来成功的次数，换证后从 0 开始。
+- **正常情况下，每 24 小时重新签名一次。** 从上次成功登录或换证开始算，报到成功不会推迟换证。两个时间碰在一起，优先换证。换证失败时，网关保留仍可用的通行证，按失败原因等待 `net_retry` 或 `operator_retry` 后再试。
+- **明确过期就提前换证。** 心跳或回看取址收到 `SessionExpired` 等失效信号时，网关立即重新登录。临时断网或平台繁忙时保留会话，心跳重试间隔取 `net_retry` 和 15 分钟中较短的一个。
 
-**多路录制时怎么办？** 两个请求拿同一张通行证出发。第一个发现过期，通知后台换证。第二个即使晚到，也只能报告出发时那张证失效，不能作废刚换到的新证。遇到过期的请求本身可能返回 503，登录恢复后需要重试。如果正在整理回看目录，换证成功后会尽快重扫一次，连续遭拒再按 `operator_retry` 等待。定时检查遇到 408、429 或 5xx 时保留当前会话，按 `net_retry` 重试。
+**为什么直播能看，回看却会消失？** 直播可直接收组播，回看要向平台取播放地址。通行证失效时，网关暂时隐藏回看入口。检查 `/health` 时要一起看 `auth`、`catchup` 和 `archive_status`。登录恢复为 `ready` 后，还要确认回看数量已经恢复，并实际播放一段。15 分钟是网关的报到间隔。心跳成功只能说明平台接受了这次报到，平台是否延长有效期、延长多久仍未确定。
 
-对应代码见 [auth.c · auth_wait L934–950](../src/archive/auth.c#L934-L950) · [auth.c · auth_invalidate L1194–1217](../src/archive/auth.c#L1194-L1217) · [auth.c · tvod_check L679–723](../src/archive/auth.c#L679-L723) · [catchup.c · archive_worker L198–244](../src/archive/catchup.c#L198-L244)。
+**多路录制时怎么办？** 两个请求拿同一张通行证出发。第一个发现过期，通知后台换证。第二个即使晚到，也只能报告出发时那张证失效，不能作废刚换到的新证。遇到过期的请求本身可能返回 503，登录恢复后需要重试。如果正在整理回看目录，换证成功后会尽快重扫一次，连续遭拒再按 `operator_retry` 等待。
 
-对应代码见 [auth.c · auth_worker L1016–1106](../src/archive/auth.c#L1016-L1106) · [auth.c · auth_start L1108–1137](../src/archive/auth.c#L1108-L1137) · [auth.c · auth_health L1244–1253](../src/archive/auth.c#L1244-L1253) · [server.c · wait_for_auth L262–280](../src/gateway/server.c#L262-L280)。
+对应代码见 [auth.c · epg_heartbeat L1016–1029](../src/archive/auth.c#L1016-L1029) · [auth.c · auth_wait L932–948](../src/archive/auth.c#L932-L948) · [auth.c · auth_invalidate L1201–1224](../src/archive/auth.c#L1201-L1224) · [auth.c · tvod_check L677–721](../src/archive/auth.c#L677-L721) · [catchup.c · archive_worker L198–244](../src/archive/catchup.c#L198-L244)。
+
+对应代码见 [auth.c · auth_worker L1031–1113](../src/archive/auth.c#L1031-L1113) · [auth.c · auth_start L1115–1144](../src/archive/auth.c#L1115-L1144) · [auth.c · auth_health L1251–1260](../src/archive/auth.c#L1251-L1260) · [server.c · wait_for_auth L262–280](../src/gateway/server.c#L262-L280)。
 
 #### 3.6 用户到底要填哪些资料？这些资料在哪一步使用？
 
@@ -501,7 +505,7 @@ JSESSIONID 像平台发给终端的临时通行证，不需要用户抄进配置
 
 六项不参与签名的资料仍是登录和播放所需的信息。它们像信封上的投递信息，不在封签里，却不能省略。stb_ip 不是 lan_ip 的另一个名字，serterminalno、easip 和 networkid 也不是同一个参数；型号与 UA 不能互相代替。
 
-对应代码见 [auth.c · try_auth_dynamic L830–912](../src/archive/auth.c#L830-L912) · [auth.c · finish_login L725–828](../src/archive/auth.c#L725-L828)。
+对应代码见 [auth.c · try_auth_dynamic L828–910](../src/archive/auth.c#L828-L910) · [auth.c · finish_login L723–826](../src/archive/auth.c#L723-L826)。
 
 对应代码见 [config.c · parse L122–234](../src/config/config.c#L122-L234)。
 
@@ -1006,7 +1010,7 @@ lan=192.168.18.0/24
 | [`timeout` L92–94](../config/defaults.conf#L92-L94) | **网络读写超时秒数**  例如 12。线路慢时可适当延长。 范围 1 至 180。 默认 `12`。不增加单次缓冲，延长慢连接持有内存的时间。 [transport.c L40–164](../src/stream/transport.c#L40-L164) |
 | [`refresh` L96–98](../config/defaults.conf#L96-L98) | **频道刷新间隔秒数**  例如 21600 等于 6 小时，无人观看也会刷新。 范围 1 至 604800。 默认 `21600`。刷新时新旧目录短暂共存，索引下载最多 1 MiB，缩短间隔增加网络和 CPU 开销。 [timer.c L28–84](../src/scheduler/timer.c#L28-L84) |
 | [`net_retry` L100–102](../config/defaults.conf#L100-L102) | **网络失败重试秒数**  例如 60，失败后等一分钟再试。鉴权时遇到网络故障也用这个间隔。 范围 1 至 86400。 默认 `60`。不额外分配常驻缓存。 [timer.c L8–12](../src/scheduler/timer.c#L8-L12) |
-| [`operator_retry` L104–106](../config/defaults.conf#L104-L106) | **挑战鉴权被拒后的重试秒数**  例如 900，运营商明确拒绝后等 15 分钟，不要频繁尝试登录。 范围 1 至 86400。 默认 `900`。失败重试只保留状态，不保存额外请求内容。 [auth.c L1016–1106](../src/archive/auth.c#L1016-L1106) |
+| [`operator_retry` L104–106](../config/defaults.conf#L104-L106) | **挑战鉴权被拒后的重试秒数**  例如 900，运营商明确拒绝后等 15 分钟，不要频繁尝试登录。 范围 1 至 86400。 默认 `900`。失败重试只保留状态，不保存额外请求内容。 [auth.c L1031–1113](../src/archive/auth.c#L1031-L1113) |
 
 ##### 台标
 
@@ -1052,8 +1056,8 @@ lan=192.168.18.0/24
 |---|---|
 | [`user_id` L6–8](../config/user.conf.example#L6-L8) | **用户编号**　区分哪一户开通了电视业务。仅保存一个定长字符串，运行时不写闪存。 [config.c L122–234](../src/config/config.c#L122-L234) |
 | [`stbid` L10–12](../config/user.conf.example#L10-L12) | **机顶盒编号**　区分哪一台设备在使用业务。仅保存一个定长字符串，运行时不写闪存。 [config.c L122–234](../src/config/config.c#L122-L234) |
-| [`stbtype` L14–16](../config/user.conf.example#L14-L16) | **机顶盒型号**　取挑战和门户激活请求中的型号原值；不参与加密签名。仅保存一个定长字符串，运行时不写闪存。 [auth.c L830–912](../src/archive/auth.c#L830-L912) |
-| [`stb_ua` L18–20](../config/user.conf.example#L18-L20) | **机顶盒 User-Agent**　抓包请求头中的完整 User-Agent，用于平台 HTTP 和 RTSP 请求；不参与加密签名。仅保存一个定长字符串，运行时随 HTTP 头和临时媒体配置使用。 [auth.c L664–668](../src/archive/auth.c#L664-L668) |
+| [`stbtype` L14–16](../config/user.conf.example#L14-L16) | **机顶盒型号**　取挑战和门户激活请求中的型号原值；不参与加密签名。仅保存一个定长字符串，运行时不写闪存。 [auth.c L828–910](../src/archive/auth.c#L828-L910) |
+| [`stb_ua` L18–20](../config/user.conf.example#L18-L20) | **机顶盒 User-Agent**　抓包请求头中的完整 User-Agent，用于平台 HTTP 和 RTSP 请求；不参与加密签名。仅保存一个定长字符串，运行时随 HTTP 头和临时媒体配置使用。 [auth.c L662–666](../src/archive/auth.c#L662-L666) |
 | [`lan_ip` L22–24](../config/user.conf.example#L22-L24) | **机顶盒局域网 IPv4**　设备在家里网络中的地址。仅保存一个定长字符串，不修改系统网络。 [config.c L122–234](../src/config/config.c#L122-L234) |
 | [`mac` L26–28](../config/user.conf.example#L26-L28) | **机顶盒网卡地址**　用来标识设备的网卡。仅保存一个定长字符串，运行时不写闪存。 [config.c L122–234](../src/config/config.c#L122-L234) |
 | [`stb_ip` L30–32](../config/user.conf.example#L30-L32) | **机顶盒业务 IPv4**　不参与加密签名。按抓包中登录表单的 StbIP 如实填写。仅保存一个定长字符串，不修改设备网卡或系统路由。 [config.c L122–234](../src/config/config.c#L122-L234) |
@@ -1131,7 +1135,7 @@ Linux 上，网关先按原规则检查请求地址、HTTP 响应和首个 188 �
 | 鉴权、回看目录和录制 | 登录线程等待定时唤醒，回看目录逐台查询。保留网络失败 60 秒、平台拒绝 900 秒的重试间隔。录制任务分批启动，先减每个任务的分片数，避免同时向平台索取过多回看地址。 |
 | 取节目单时切台失败 | `aux_clients` 只抬高总连接上限，节目单和台标也可能占满全部连接。降低它不能单独限制压缩任务。现有并发限制按路数和频道名判断，不会依据 CPU 占用自动降载。 |
 
-对应代码见 [timer.c · scheduler L28–84](../src/scheduler/timer.c#L28-L84) · [guide.c · from_days L115–173](../src/epg/guide.c#L115-L173) · [logo.c · logo_get L145–164](../src/logo/logo.c#L145-L164) · [auth.c · auth_worker L1016–1106](../src/archive/auth.c#L1016-L1106) · [catchup.c · archive_worker L198–244](../src/archive/catchup.c#L198-L244) · [server.c · serve L282–408](../src/gateway/server.c#L282-L408)。
+对应代码见 [timer.c · scheduler L28–84](../src/scheduler/timer.c#L28-L84) · [guide.c · from_days L115–173](../src/epg/guide.c#L115-L173) · [logo.c · logo_get L145–164](../src/logo/logo.c#L145-L164) · [auth.c · auth_worker L1031–1113](../src/archive/auth.c#L1031-L1113) · [catchup.c · archive_worker L198–244](../src/archive/catchup.c#L198-L244) · [server.c · serve L282–408](../src/gateway/server.c#L282-L408)。
 
 **下一步优先测什么？** 先在真机同时播放 4K、打开节目单并切台，记录每秒吞吐、CPU 空闲、软中断和切台时间。若多份节目单同时压缩造成卡顿，优先单独限制并行压缩数，给播放留连接。64 MiB 档仍建议错开客户端更新。回看目录、频道号和播放列表也有重复查表，但 118 个频道的规模下应先测量再引入索引。
 
@@ -1211,7 +1215,7 @@ Linux 上，网关先按原规则检查请求地址、HTTP 响应和首个 188 �
 
 v1.0.0、v1.1.0、v1.2.0、v1.2.1 和 v1.2.2 共用有缺陷的会话等待逻辑。会话失效后，即使网关已通知登录线程，它也可能继续睡到原定的六小时检查时间。这时直播还在播放，回看标记却全部消失。各平台均建议升级，保留私有配置，替换程序并重启，然后在播放器里刷新订阅。
 
-新版本每 30 分钟检查一次会话，确认失效时立即唤醒登录线程。并发录制时，旧请求的迟到响应不能作废新会话。回看目录扫描中断后会随新会话尽快重试一次。详见第三章 3.5 节。
+v1.2.3 发布时每 30 分钟检查一次会话，确认失效时立即唤醒登录线程。并发录制时，旧请求的迟到响应不能作废新会话。回看目录扫描中断后会随新会话尽快重试一次。详见第三章 3.5 节。
 
 Mac 线路复测恢复 115 个回看入口，高清和 4K 回看同时下载并解码成功。首轮高清直播有一次 503，双栈复测八项通过。会话过期、迟到响应及目录恢复使用模拟平台复现。未在 K2P 真机上验证长时间空闲后的恢复。
 
@@ -1286,7 +1290,7 @@ python3 ~/iptv-gateway/deploy/macos/service.py status
 
 `check` 只核对本地格式，启动后还要看 `auth=ready`。只改完文件而不重启，正在运行的进程不会重新读入认证资料。
 
-对应代码见 [config.c · parse L122–234](../src/config/config.c#L122-L234) · [config.c · configure L346–442](../src/config/config.c#L346-L442) · [auth.c · try_auth_dynamic L830–912](../src/archive/auth.c#L830-L912) · [auth.c · finish_login L725–828](../src/archive/auth.c#L725-L828)。
+对应代码见 [config.c · parse L122–234](../src/config/config.c#L122-L234) · [config.c · configure L346–442](../src/config/config.c#L346-L442) · [auth.c · try_auth_dynamic L828–910](../src/archive/auth.c#L828-L910) · [auth.c · finish_login L723–826](../src/archive/auth.c#L723-L826)。
 
 #### 10.3 频道、节目单和台标拿到了什么？
 

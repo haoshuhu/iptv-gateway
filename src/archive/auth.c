@@ -11,10 +11,8 @@
 #define AUTH_EPG_PORT 33200
 #define AUTH_PORTAL_HOST "61.240.8.81"
 #define AUTH_PORTAL_PORT 8082
-// Exercise the operator session regularly. The old standalone stbauth kept a
-// session usable for many hours with a 30-minute TVOD check; a six-hour gap
-// was long enough for the platform to stop accepting a previously idle SID.
-#define AUTH_CHECK_SECS (30 * 60)
+#define EPG_HEARTBEAT "/iptvepg/datasource/heartbeat.jsp?playingigmp="
+#define AUTH_CHECK_SECS (15 * 60)
 #define AUTH_ROTATE_SECS (24 * 3600)
 
 static const char *auth_portal_host = AUTH_PORTAL_HOST;
@@ -1013,6 +1011,23 @@ static int login_attempt(void)
     return net ? -1 : -2;
 }
 
+// Explicit expiry is handled by auth_platform_get. Transport errors and
+// unfamiliar replies are not proof that a working session has expired.
+static int epg_heartbeat(void)
+{
+    char body[2048];
+    size_t len = 0;
+    int rc = auth_platform_get(EPG_HEARTBEAT, body, sizeof body, &len);
+    if (rc != 200 || len >= sizeof body)
+        return rc == -2 || rc == -3 ? 0 : -1;
+    const char *v = json_value(body, body + len, "returncode");
+    if (!v || v >= body + len)
+        return -1;
+    if (*v == '0' && (v[1] == ',' || v[1] == '}' || isspace((unsigned char)v[1])))
+        return 1;
+    return !strncmp(v, "\"0\"", 3) ? 1 : -1;
+}
+
 static void *auth_worker(void *arg)
 {
     (void)arg;
@@ -1037,10 +1052,10 @@ static void *auth_worker(void *arg)
         return NULL;
     }
 #endif
+    time_t heartbeat_due = 0, rotate_due = 0;
     while (!stopping && !auth_stopping) {
         pthread_mutex_lock(&auth_mu);
         int ready = auth_state == AUTH_READY && sid_ok(active_sid);
-        time_t age = ready && sid_at ? time(NULL) - sid_at : 0;
         unsigned long generation = auth_generation;
         pthread_mutex_unlock(&auth_mu);
 
@@ -1048,59 +1063,51 @@ static void *auth_worker(void *arg)
             int rc = login_attempt();
             if (rc == 0) {
                 note("operator authentication ready");
-                auth_wait(auth_check_secs, generation);
+                heartbeat_due = time(NULL) + auth_check_secs;
+                rotate_due = time(NULL) + auth_rotate_secs;
             } else {
-                if (rc == -1)
-                    note("operator authentication network error, retrying");
-                else
-                    note("operator authentication rejected, waiting");
+                note(rc == -1 ? "operator authentication network error, retrying"
+                              : "operator authentication rejected, waiting");
                 auth_wait(rc == -1 ? cfg.net_retry : cfg.operator_retry, generation);
             }
             continue;
         }
-        if (age >= auth_rotate_secs) {
-            // Keep the still-valid current session while a replacement is
-            // being negotiated.  A failed renewal must not turn a working
-            // live service into an outage.
-            char candidate[SID_LEN + 1];
-            memset(candidate, 0, sizeof candidate);
-            int rc = try_auth_dynamic(candidate, sizeof(candidate));
+
+        time_t now = time(NULL);
+        // Rotate first when both deadlines coincide. A heartbeat, even a
+        // successful one, must never postpone the next scheduled signature.
+        if (now >= rotate_due) {
+            char candidate[SID_LEN + 1] = {0};
+            int rc = try_auth_dynamic(candidate, sizeof candidate);
             if (rc == 0 && sid_ok(candidate)) {
                 store_sid(candidate);
                 note("operator authentication renewed");
-                auth_wait(auth_check_secs, generation);
+                heartbeat_due = time(NULL) + auth_check_secs;
+                rotate_due = time(NULL) + auth_rotate_secs;
             } else {
-                int net = last_net_error;
-                note(net ? "operator session renewal network error, keeping current"
-                         : "operator session renewal rejected, keeping current");
-                memset(candidate, 0, sizeof candidate);
-                auth_wait(net ? cfg.net_retry : cfg.operator_retry, generation);
+                note(last_net_error ? "operator session renewal network error, keeping current"
+                                    : "operator session renewal rejected, keeping current");
+                rotate_due = time(NULL) + (last_net_error ? cfg.net_retry : cfg.operator_retry);
             }
+            memset(candidate, 0, sizeof candidate);
             continue;
         }
-
-        char sid[SID_LEN + 1];
-        pthread_mutex_lock(&auth_mu);
-        snprintf(sid, sizeof(sid), "%s", active_sid);
-        pthread_mutex_unlock(&auth_mu);
-        last_net_error = 0;
-        int ok = tvod_check(sid);
-        memset(sid, 0, sizeof sid);
-        if (ok == 1) {
-            pthread_mutex_lock(&auth_mu);
-            checks_done++;
-            pthread_mutex_unlock(&auth_mu);
-            pthread_mutex_lock(&mu);
-            state.auth_checks = checks_done;
-            pthread_mutex_unlock(&mu);
-            auth_wait(auth_check_secs, generation);
-        } else if (ok == 0) {
-            drop_sid(AUTH_AUTHENTICATING);
-        } else {
-            last_net_error = 1;
-            note("operator session check network error, keeping session");
-            auth_wait(cfg.net_retry, generation);
+        if (now >= heartbeat_due) {
+            int ok = epg_heartbeat();
+            if (ok == 1) {
+                pthread_mutex_lock(&auth_mu);
+                if (auth_generation == generation)
+                    checks_done++;
+                pthread_mutex_unlock(&auth_mu);
+            } else if (ok < 0) {
+                note("EPG heartbeat failed, keeping session");
+            }
+            heartbeat_due = time(NULL) + (ok < 0 && cfg.net_retry < auth_check_secs
+                                          ? cfg.net_retry : auth_check_secs);
+            continue;
         }
+        time_t due = heartbeat_due < rotate_due ? heartbeat_due : rotate_due;
+        auth_wait(due - now, generation);
     }
     return NULL;
 }
@@ -1248,7 +1255,7 @@ void auth_health(Health *h)
     h->auth_state = st;
     h->auth_ready = ready;
     pthread_mutex_lock(&auth_mu);
-    h->auth_checks = checks_done;
+    h->auth_checks = ready ? checks_done : 0;
     pthread_mutex_unlock(&auth_mu);
 }
 
@@ -1264,7 +1271,9 @@ int auth_platform_get(const char *path, char *out, size_t outcap, size_t *outlen
     if (auth_cookie(sid, &version) != 0)
         return -3;
     char hdr[1024];
-    if (stb_platform_headers(hdr, sizeof(hdr)) != 0) {
+    if ((!strcmp(path, EPG_HEARTBEAT)
+             ? fmt(hdr, sizeof hdr, "User-Agent: %s\r\n", cfg.stb_ua)
+             : stb_platform_headers(hdr, sizeof hdr)) < 0) {
         memset(sid, 0, sizeof(sid));
         return -1;
     }

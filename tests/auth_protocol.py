@@ -56,6 +56,19 @@ class Portal(http.server.BaseHTTPRequestHandler):
                 "stbtype"
             )
             self._send("GetAuthInfo('VALIDCHALLENGE')".encode())
+        elif path.endswith("/heartbeat.jsp"):
+            self.server.heartbeats = getattr(self.server, "heartbeats", 0) + 1
+            self.server.heartbeat_path = self.path
+            self.server.heartbeat_cookie_ok = self.headers.get("Cookie") == f"JSESSIONID={SID}"
+            self.server.heartbeat_ua = self.headers.get("User-Agent")
+            probe = getattr(self.server, "probe", None)
+            self.server.probe = None
+            if probe == "busy":
+                self._send(b"busy", status=503)
+            elif probe == "expired":
+                self._send(b"SessionExpired")
+            else:
+                self._send(b'\n{"returncode": "0", "errormsg":""}\n')
         elif path.endswith("/TVOD_URLS.jsp"):
             self.server.tvod_calls += 1
             self.server.tvod_ua = self.headers.get("User-Agent")
@@ -70,19 +83,11 @@ class Portal(http.server.BaseHTTPRequestHandler):
                 self.server.expire_scan = False
                 self._send(b"SessionExpired")
                 return
-            if getattr(self.server, "probe", None) and query.get("channelNum") == ["1"]:
-                probe = self.server.probe
-                self.server.probe = None
-                if probe == "busy":
-                    self._send(b"busy", status=503)
-                else:
-                    self._send(b'{"playUrl": "rtsp://127.0.0.1:554/fake"}')
-                return
             if self.server.expire_next:
                 self.server.expire_next = False
                 self._send(b"SessionExpired")
             else:
-                self._send(b'{"playUrl":"rtsp://127.0.0.1:554/fake"}')
+                self._send(b'{"playUrl": "rtsp://127.0.0.1:554/fake"}')
         elif path.endswith("/frame1030/index.jsp"):
             self.server.redirect_calls += 1
             self.server.redirect_ua = self.headers.get("User-Agent")
@@ -182,7 +187,12 @@ def main():
             assert f"rtsp-user-agent = {PROFILE['stb_ua']}\n" in media_ini
             # No player request is made while waiting.  Renewal has to be
             # scheduled by the auth thread alone.
+            wait_for(lambda: status().get("epg_heartbeats", 0) >= 1, 5)
+            assert srv.login_calls == 1
+            assert srv.heartbeat_path == "/iptvepg/datasource/heartbeat.jsp?playingigmp="
+            assert srv.heartbeat_cookie_ok and srv.heartbeat_ua == PROFILE["stb_ua"]
             wait_for(lambda: srv.auth_calls >= 2, 8)
+            assert srv.heartbeats >= 2
             wait_for(
                 lambda: json.loads(get("127.0.0.1", v4, "/health"))["catchup"] == 1, 8
             )
@@ -248,12 +258,16 @@ def main():
         with gateway(exe, root, env):
             wait_for(lambda: health()["catchup"] == 1)
             logins = srv.login_calls
-            for case in ("spaced", "busy"):
-                srv.probe = case
-                wait_for(lambda: srv.probe is None, 5)
-                time.sleep(0.3)
-                assert health()["ok"] and srv.login_calls == logins
-            print("PASS: valid JSON whitespace and transient 503 preserve session")
+            wait_for(lambda: health()["epg_heartbeats"] >= 1, 5)
+            srv.probe = "busy"
+            wait_for(lambda: srv.probe is None, 5)
+            before = health()["epg_heartbeats"]
+            wait_for(lambda: health()["epg_heartbeats"] > before, 5)
+            assert health()["ok"] and srv.login_calls == logins
+            srv.probe = "expired"
+            wait_for(lambda: srv.login_calls > logins and health()["catchup"] == 1, 5)
+            assert health()["ok"] and srv.login_calls == logins + 1
+            print("PASS: EPG heartbeat preserves session on 503 and restores it on expiry")
         srv.shutdown()
 
 
