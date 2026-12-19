@@ -100,6 +100,7 @@ typedef struct {
       source_fail, epg_fail;
   int source_busy, epg_busy, media_up, image_count, image_bytes;
   int auth_state, auth_ready, auth_since, auth_checks;
+  uint64_t guide_revision;
   time_t started, synced, epg_at;
 } Health;
 extern Settings cfg;

@@ -90,6 +90,12 @@ static int open_source(const char *input, Source *s) {
       return 400;
     if (fd < 0)
       return 502;
+#ifdef __APPLE__
+    if (s->local) {
+      int bytes = 128 * 1024;
+      (void)setsockopt(fd, SOL_SOCKET, SO_RCVBUF, &bytes, sizeof bytes);
+    }
+#endif
     struct timeval tv = {cfg.timeout, 0};
     setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
     setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof tv);

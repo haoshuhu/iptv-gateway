@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Offline E2E suite using disposable loopback ports and an authorized test feed."""
 
+import base64
 import gzip
 import http.client
 import http.server
@@ -14,6 +15,7 @@ import tempfile
 import threading
 import time
 import xml.etree.ElementTree as ET
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
@@ -83,6 +85,8 @@ class Fixture(http.server.BaseHTTPRequestHandler):
                 b'<tv>\n<channel id="001"><display-name>Sample</display-name><icon src="old"/></channel>\n'
                 b'<programme channel="001" start="20260101010000 +0000" stop="20260101020000 +0000"><title>Demo</title></programme>\n</tv>\n'
             )
+            if getattr(self.server, "updated", False):
+                body = gzip.compress(gzip.decompress(body).replace(b"Demo", b"Updated"))
             if self.server.partial:
                 body = b"<tv></tv>"
         elif path == "/logo":
@@ -338,6 +342,24 @@ def main():
                 data = get("127.0.0.1", v4, url)
                 assert all(value.encode() not in data for value in profile.values())
             print("PASS: challenge profile validates without disclosure")
+            token = (root / "viewer.token").read_text().strip()
+
+            def guide(via6):
+                host, portnum, query = (
+                    ("::1", v6, "?token=" + token) if via6 else ("127.0.0.1", v4, "")
+                )
+                return gzip.decompress(get(host, portnum, "/epgiptv.gz" + query))
+
+            with ThreadPoolExecutor(8) as pool:
+                guides = list(pool.map(guide, [False, True] * 8))
+            for via6 in (False, True):
+                sample = guides[int(via6)]
+                assert b"<title>Demo</title>" in sample
+                assert (token.encode() in sample) == via6
+                assert all(item == sample for item in guides[int(via6)::2])
+            assert guides[0] == get("127.0.0.1", v4, "/epgiptv.xml")
+            print("PASS: concurrent gzip responses isolate IPv4 and IPv6")
+
             subprocess.run(
                 [
                     sys.executable,
@@ -391,9 +413,14 @@ def main():
                 health()
             assert srv.n == n
             srv.code = 200
+            assert b"<title>Demo</title>" in guide(False)
+            srv.updated = True
             srv.partial = False
             wait_for(lambda: not health()["source_error"] and not health()["epg_fail"])
             assert json.loads(cmd("status").stdout)["ok"]
+            for via6 in (False, True):
+                assert b"<title>Updated</title>" in guide(via6)
+            srv.updated = False
             print("PASS: failed refresh keeps last catalog and guide, retries recover")
             sock = root / "run/media.sock"
             old = sock.stat().st_ino
@@ -541,6 +568,25 @@ def main():
             )
             assert srv.params["e"] == ["20260101121500"]
             print("PASS: standalone catalogue, XMLTV and fallback playback")
+        # Force the desktop gzip cache to switch to streaming mid-response.
+        large = root / "large"
+        large.mkdir()
+        doc = (
+            b'<tv>\n<channel id="001"></channel>\n<programme channel="001"><title>'
+            + base64.b64encode(os.urandom(2400000))
+            + b"</title></programme>\n</tv>"
+        )
+        (large / "guide.xml").write_bytes(doc)
+        configure(
+            exe, large, dict(port4=v4, port6=v6),
+            dict(playlist=demo / "input.m3u", xmltv=large / "guide.xml"),
+        )
+        with running(exe, large):
+            wait_for(lambda: health()["ok"])
+            body = get("127.0.0.1", v4, "/epgiptv.gz")
+            assert len(body) > 2 * 1024 * 1024 and gzip.decompress(body) == doc
+            print("PASS: oversized gzip streams without dropping bytes")
+
         before = [settings(demo / name) for name in ("defaults.conf", "user.conf")]
         profile_bytes = (demo / "user.conf").read_bytes()
         demo.chmod(0o700)

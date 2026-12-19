@@ -1,0 +1,16 @@
+--- a/src/connection.c
++++ b/src/connection.c
+@@ -842,4 +842,13 @@
+ int connection_route_and_start(connection_t *c) {
++#ifdef __APPLE__
++  /* Let a local media batch fit in one send on Darwin's small UNIX sockets. */
++  struct sockaddr_storage local;
++  socklen_t len = sizeof(local);
++  if (getsockname(c->fd, (struct sockaddr *)&local, &len) == 0 && local.ss_family == AF_UNIX) {
++    int bytes = 128 * 1024;
++    (void)setsockopt(c->fd, SOL_SOCKET, SO_SNDBUF, &bytes, sizeof(bytes));
++  }
++#endif
+   /* Copy URL and strip $label suffix (UI display tag at URL end) */
+   char url_buf[HTTP_URL_BUFFER_SIZE];
+   char internal_url_buf[HTTP_URL_BUFFER_SIZE];

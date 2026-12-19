@@ -312,6 +312,7 @@ int build_catalog(bool cached) {
   pthread_mutex_lock(&mu);
   Catalog *old = catalog;
   catalog = c;
+  state.guide_revision++;
   state.channels = c->n;
   state.catchup = c->catchup;
   state.synced = stamp;
