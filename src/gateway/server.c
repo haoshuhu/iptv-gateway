@@ -57,7 +57,7 @@ static void health(int fd, bool http) {
           h.source_fail, h.epg_fail, h.source_busy, h.epg_busy,
           h.synced ? (long)(now - h.synced) : -1L,
           h.epg_at ? (long)(now - h.epg_at) : -1L, (long)(now - h.started),
-          origin(true, host, sizeof host) >= 0 ? "true" : "false",
+          h.v6_listening && origin(true, host, sizeof host) >= 0 ? "true" : "false",
           source_archive_status(&h), auth_state_name(h.auth_state),
           h.auth_ready ? "true" : "false",
           h.auth_since ? (int)(now - h.auth_since) : -1);
@@ -173,6 +173,10 @@ static void *client_thread(void *arg) {
   return NULL;
 }
 static int listener(bool six) {
+#ifdef GW_TEST_AUTH
+  if (six && getenv("GW_TEST_NO_IPV6"))
+    return -1;
+#endif
   int fd = socket(six ? AF_INET6 : AF_INET, SOCK_STREAM, 0);
   if (fd < 0)
     return -1;
@@ -296,9 +300,7 @@ int serve(void) {
     return 0;
   }
   int l4 = listener(false), l6 = listener(true);
-  if (l4 < 0 || l6 < 0) {
-    if (l4 >= 0)
-      close(l4);
+  if (l4 < 0) {
     if (l6 >= 0)
       close(l6);
     auth_stop();
@@ -307,6 +309,10 @@ int serve(void) {
     close(lf);
     return -1;
   }
+  // IPv6 is optional: an IPv4-only network or kernel must not stop the gateway.
+  pthread_mutex_lock(&mu);
+  state.v6_listening = l6 >= 0;
+  pthread_mutex_unlock(&mu);
   struct pollfd fds[3] = {{l4, POLLIN, 0}, {l6, POLLIN, 0}, {ctl, POLLIN, 0}};
   build_catalog(true);
   guide_restore();
@@ -336,7 +342,8 @@ int serve(void) {
   pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
   pthread_attr_setstacksize(&attr, 256 * 1024);
   archive_start();
-  note("operator authentication complete; listening on IPv4 and IPv6");
+  note(l6 >= 0 ? "operator authentication complete; listening on IPv4 and IPv6"
+               : "operator authentication complete; listening on IPv4 only");
   while (!stopping) {
     monitor_media();
     int rc = poll(fds, 3, 400);

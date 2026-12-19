@@ -658,6 +658,22 @@ def main():
             print("PASS: rejected challenge keeps both player ports closed")
         finally:
             subprocess.run([exe, "stop", "-C", gate], env=no_bypass, check=True)
+        # Simulate an IPv4-only host: IPv4 must still serve, and the status
+        # must not advertise IPv6.
+        no6 = root / "no6"
+        no6.mkdir()
+        configure(
+            exe,
+            no6,
+            dict(port4=v4, port6=v6),
+            dict(playlist=base + "/feed", xmltv=base + "/xml"),
+        )
+        with running(exe, no6, extra_env={"GW_TEST_NO_IPV6": "1"}):
+            wait_for(lambda: health()["ok"])
+            assert health()["v6_ready"] is False
+            assert b"Sample" in get("127.0.0.1", v4, "/playlist.m3u")
+        assert "listening on IPv4 only" in (no6 / "service.log").read_text()
+        print("PASS: unavailable IPv6 listener falls back to IPv4-only")
         srv.done.set()
         srv.shutdown()
         logs = (root / "service.log").read_text()
