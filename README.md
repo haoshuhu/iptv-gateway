@@ -144,6 +144,8 @@ tv6.example.org {
 
 ## 路由器
 
+**先按用途选并发。** 只在家看电视的电脑可从 `clients=2`、`uhd_clients=1` 开始。专门录制的电脑可保留桌面版 `clients=80`、`uhd_clients=0`，按实际带宽限制录制器的分片并发。80 路只验证了模拟连接，真实线路验证了两路同时下载。M1 单路 4K 经网关中转比直连多用约 3.45 个百分点的单核 CPU，详见 [Mac 对照与后台任务开销](docs/IPTV-TECH-SHARE.md#mac-上多走一步也有代价吗)。
+
 K2P B1 使用 `arm_cortex-a9` 静态压缩包，小米路由 mini 使用 `mipsel_24kc` IPK。两者默认各允许 2 路连接，其中超高清限 1 路。K2P B1 单路 4K 直播实测 CPU 忙 76.3%，同时再看一路高清约 89.2%。兼做主路由时建议 `clients=1` 起步。小米 mini 建议先试一路高清，性能须在本机验证。参见[安装步骤](docs/IPTV-TECH-SHARE.md#openwrt-路由器)和[单核 CPU 实测](docs/IPTV-TECH-SHARE.md#为什么还有空闲内存电视却卡了)。
 
 必须先在本机完成 `user.conf`，否则路由器上的服务不会开放端口。初始化生成的个人字段为空，注释中保留了虚构的格式示例。
