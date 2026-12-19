@@ -29,7 +29,7 @@
 | `.github/`                 | 自动编译和测试工作流                   |
 | `dist/`                    | 本机构建成品和 SHA-256 校验清单         |
 
-每个源码文件、脚本和成品的用途见本页[逐文件说明](#逐文件说明)。macOS 和 Linux 各有 `arm64`、`amd64` 两份 desktop 成品，使用同目录的 `iptv-gateway` 和 `rtp2httpd`。OpenWrt 按 mt7620、mt7621、mt7623、filogic 分目录，随附 IPK 的目录名均带 `64mib`。同目标且系统 ABI 兼容时，内存不同的机器可以使用同一个包，按需要调整运行配置。64、128、256 MiB 档决定首次初始化生成的并发、缓冲和缓存等默认值。选包和调档见[成品目录与内存档](#成品目录与内存档)。
+每个源码文件、脚本和成品的用途见本页[逐文件说明](#逐文件说明)。macOS 和 Linux 各有 `arm64`、`amd64` 两份 desktop 成品，使用同目录的 `iptv-gateway` 和 `rtp2httpd`。默认发布的路由器包为 K2P B1（128 MiB 档）和小米路由 mini（64 MiB 保守档）。同目标且系统 ABI 兼容时，内存不同的机器可以使用同一个包，按需要调整运行配置。64、128、256 MiB 档决定首次初始化生成的并发、缓冲和缓存等默认值。选包和调档见[成品目录与内存档](#成品目录与内存档)。
 
 ### 从源码编译
 
@@ -144,7 +144,9 @@ tv6.example.org {
 
 ## 路由器
 
-OpenWrt 默认面向 64 MiB 设备。按芯片选择 mt7620、mt7621、mt7623 或 filogic，参见[构建、安装与内存测算](docs/IPTV-TECH-SHARE.md#七构建与部署)。必须先在本机完成 `user.conf`，否则路由器上的服务不会开放端口。初始化生成的个人字段为空，注释中保留了虚构的格式示例。
+K2P B1 使用 `arm_cortex-a9` 静态压缩包，小米路由 mini 使用 `mipsel_24kc` IPK。两者默认各允许 2 路连接，其中超高清限 1 路。K2P B1 单路 4K 直播实测 CPU 忙 76.3%，同时再看一路高清约 89.2%。兼做主路由时建议 `clients=1` 起步。小米 mini 建议先试一路高清，性能须在本机验证。参见[安装步骤](docs/IPTV-TECH-SHARE.md#openwrt-路由器)和[单核 CPU 实测](docs/IPTV-TECH-SHARE.md#为什么还有空闲内存电视却卡了)。
+
+必须先在本机完成 `user.conf`，否则路由器上的服务不会开放端口。初始化生成的个人字段为空，注释中保留了虚构的格式示例。
 
 ## 发布前
 
@@ -171,6 +173,7 @@ git submodule status
 | `.gitmodules`                 | 记录媒体程序和压缩库的上游仓库          |
 | `.dockerignore`               | 限制 Docker 镜像构建上下文        |
 | `.github/workflows/build.yml` | 在 CI 编译、测试并上传 OpenWrt 成品 |
+| `docs/K2P-B1-SPLICE-PERF-20261219.md` | K2P B1 原始测量条件、吞吐和 CPU 占用 |
 | `docs/IPTV-TECH-SHARE.md`     | 工作原理、配置、部署、实测结果和逐文件说明    |
 | `LICENSES/rtp2httpd.txt`      | 媒体组件的上游许可                |
 | `LICENSES/zlib.txt`           | 压缩库的上游许可                 |
@@ -209,7 +212,7 @@ git submodule status
 | `config/user.conf.example`                                     | 十一项用户资料的虚构示例和填写注释             |
 | `deploy/linux/iptv-gateway.service`                            | Linux 的 systemd 用户服务          |
 | `deploy/macos/service.py`                                      | 安装和管理 macOS LaunchAgent       |
-| `deploy/openwrt/build.sh`                                      | 在 SDK 中交叉编译、核对 ELF 架构并制作 IPK  |
+| `deploy/openwrt/build.sh`                                      | 在 SDK 中交叉编译、核对 ELF 架构，制作 IPK 或静态包  |
 | `deploy/openwrt/iptv-gateway.init`                             | OpenWrt 的 procd 启动脚本          |
 | `deploy/openwrt/sdk.lock`                                      | 固定各路由器目标的 SDK 版本和 SHA-256     |
 | `third_party/rtp2httpd/`                                       | 媒体收流子模块，处理组播与 RTSP            |
@@ -225,6 +228,7 @@ git submodule status
 | --------------------------- | ---------------------------- |
 | `tools/Builder.Dockerfile`  | 为 Linux 和 OpenWrt 构建准备容器工具链  |
 | `tools/audit.py`            | 检查源码、Git 对象和发布产物中的敏感数据       |
+| `tools/release.sh` | 构建六份默认成品，生成 SHA256SUMS 并审计 |
 | `tools/build.sh`            | 原生编译、回归测试和安装成品               |
 | `tools/channels.py`         | 合并本地频道数据，供数据整理和集成测试使用        |
 | `tools/docs.py`             | 更新配置对照表、代码行号并检查 Markdown     |
@@ -253,32 +257,21 @@ git submodule status
 | `dist/macos-amd64/`           | macOS Intel x86-64                                       | desktop |
 | `dist/linux-arm64/`           | Linux AArch64，glibc                                      | desktop |
 | `dist/linux-amd64/`           | Linux x86-64，glibc                                       | desktop |
-| `dist/openwrt-mt7620-64mib/`  | OpenWrt 23.05.5 ramips/mt7620，mipsel_24kc                | 64 MiB  |
-| `dist/openwrt-mt7621-64mib/`  | OpenWrt 24.10.2 ramips/mt7621，mipsel_24kc                | 64 MiB  |
-| `dist/openwrt-mt7623-64mib/`  | OpenWrt 24.10.2 mediatek/mt7623，arm_cortex-a7+neon-vfpv4 | 64 MiB  |
-| `dist/openwrt-filogic-64mib/` | OpenWrt 24.10.2 mediatek/filogic，aarch64_cortex-a53      | 64 MiB  |
+| `dist/openwrt-k2pb1-128mib/` | K2P B1，arm_cortex-a9 静态 tar.gz | 128 MiB |
+| `dist/openwrt-mt7620-64mib/` | 小米路由 mini，mipsel_24kc IPK | 64 MiB |
 
-四个 IPK 的文件名按成品目录对应如下。
-
-| 成品目录                          | 安装包文件                                               |
-| ----------------------------- | --------------------------------------------------- |
-| `dist/openwrt-mt7620-64mib/`  | `iptv-gateway_1.1.0-1_mipsel_24kc.ipk`              |
-| `dist/openwrt-mt7621-64mib/`  | `iptv-gateway_1.1.0-1_mipsel_24kc.ipk`              |
-| `dist/openwrt-mt7623-64mib/`  | `iptv-gateway_1.1.0-1_arm_cortex-a7+neon-vfpv4.ipk` |
-| `dist/openwrt-filogic-64mib/` | `iptv-gateway_1.1.0-1_aarch64_cortex-a53.ipk`       |
-
-每个桌面目录中的 `bin/iptv-gateway` 是主程序，`bin/rtp2httpd` 是配套媒体程序，运行时两者应留在同一目录。`share/iptv-gateway/LICENSES/rtp2httpd.txt` 和 `share/iptv-gateway/LICENSES/zlib.txt` 随桌面成品附带各自的第三方许可。每个 OpenWrt 成品目录有一个 IPK，内含这两个程序、procd 启动脚本、命令入口和许可。`dist/SHA256SUMS` 列出发布压缩包和各目标 IPK 的摘要，可在 `dist` 中执行 `shasum -a 256 -c SHA256SUMS`。
+桌面包的 `bin/` 存放相互配套的 `iptv-gateway` 和 `rtp2httpd`，`share/iptv-gateway/LICENSES/` 存放第三方许可。路由器包另带 procd 服务脚本。发布时在 Apple Silicon Mac 准备 Rosetta、Docker 和两个架构的构建镜像，运行 `tools/release.sh`。六个安装包与摘要放入 `dist/v1.2.0/`，在该目录执行 `shasum -a 256 -c SHA256SUMS` 复核。
 
 同一系统、同一 CPU 架构及 ABI 兼容的设备可以使用同一套二进制。64、128、256 MiB 是 `init` 生成配置时采用的默认策略。相同目标按不同档位编译，嵌入的配置内容会变，所以主程序的文件摘要可能不同。运行时使用设备上已有的 `defaults.conf`，换包或再次运行 `init` 会保留原配置。内存较大的同目标路由器可以安装 64 MiB 包，按需调整配置。较小设备应选保守设置，实际用量还取决于码率、同时播放路数和系统余量。
 
 | 初始化档位   | 同时播放 | 台标缓存预算  | 预告天数 | 历史排期天数 |
 | ------- | ----:| -------:| ----:| ------:|
 | 64 MiB  | 2    | 512 KiB | 1    | 7      |
-| 128 MiB | 4    | 1 MiB   | 2    | 7      |
-| 256 MiB | 8    | 1.5 MiB | 3    | 7      |
+| 128 MiB | 2    | 2 MiB   | 2    | 7      |
+| 256 MiB | 4    | 2 MiB | 3    | 7      |
 | desktop | 80   | 2 MiB   | 3    | 7      |
 
-desktop 档面向 macOS 和 Linux 主机，不设一个固定内存档。64 MiB 是路由器整机内存的目标档，表中并发数是初始配置上限，持续承载能力要按实际设备测量。选 IPK 时还要核对 SDK 目标及固件的包架构。mt7620 和 mt7621 的包文件名相同，通过目录区分。更高档可用 `MEMORY_PROFILE=128 tools/openwrt.sh filogic` 或 `MEMORY_PROFILE=256 tools/openwrt.sh filogic` 生成，分别输出到对应的 `128mib` 或 `256mib` 目录。
+桌面档面向 macOS 和 Linux。64、128、256 MiB 档超高清连接上限分别为 1、1、2，实际承载能力取决于 CPU、节目码率和网络负载。其他 OpenWrt 目标可按需手动构建，例如 `MEMORY_PROFILE=128 tools/openwrt.sh filogic`。
 
 Git 保存源码、脚本、文档、许可和子模块引用。本机的成品和校验清单由构建生成，保留在 `dist/`。再次编译时，工具会生成临时 `build/` 目录。
 

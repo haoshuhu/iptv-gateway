@@ -133,8 +133,9 @@ def exercise(root, rtsp, logos):
         m.write("#EXTM3U\n")
         g.write("<tv>\n")
         for i in range(1, 119):
+            quality = " 4K" if i in (1, 3) else ""
             m.write(
-                f'#EXTINF:-1 tvg-id="{i}" tvg-chno="{i}" tvg-logo="http://{HOST}:{logos}/{i % 116}",Demo{i}\nrtsp://{HOST}:{rtsp}/stream/{i}\n'
+                f'#EXTINF:-1 tvg-id="{i}" tvg-chno="{i}" tvg-logo="http://{HOST}:{logos}/{i % 116}",Demo{i}{quality}\nrtsp://{HOST}:{rtsp}/stream/{i}\n'
             )
             g.write(
                 f'<channel id="{i}"><display-name>Demo{i}</display-name></channel>\n'
@@ -202,11 +203,15 @@ def exercise(root, rtsp, logos):
         threads = [
             threading.Thread(target=client, args=(i,), daemon=True) for i in range(2)
         ] + [threading.Thread(target=monitor, daemon=True)]
-        for t in threads:
-            t.start()
+        threads[0].start()
         try:
-            wait_for(lambda: min(counts) > 188000)
+            wait_for(lambda: counts[0] > 188000)
             get(HOST, port, "/tv?ch=3", expect=503)
+            assert health()["active"] == 1
+            for t in threads[1:]:
+                t.start()
+            wait_for(lambda: min(counts) > 188000)
+            get(HOST, port, "/tv?ch=4", expect=503)
             for _ in range(3):
                 last = (RUN / "guide.gz").stat().st_ino
                 cmd("refresh")
@@ -225,7 +230,8 @@ def exercise(root, rtsp, logos):
         finally:
             stop.set()
             for t in threads:
-                t.join(6)
+                if t.ident is not None:
+                    t.join(6)
         if errors:
             raise errors[0]
         assert len(samples) > 40

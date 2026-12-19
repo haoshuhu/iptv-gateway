@@ -84,12 +84,15 @@ static int run(const char *cmd) {
     int log = open(path, O_CREAT | O_WRONLY | O_APPEND | O_NOFOLLOW, 0600);
     if (log < 0)
       return -1;
-    dup2(log, 1);
-    dup2(log, 2);
-    close(log);
+    if (dup2(log, STDOUT_FILENO) < 0 || dup2(log, STDERR_FILENO) < 0)
+      return -1;
+    if (log > STDERR_FILENO)
+      close(log);
     int in = open("/dev/null", O_RDONLY);
-    dup2(in, 0);
-    close(in);
+    if (in < 0 || dup2(in, STDIN_FILENO) < 0)
+      return -1;
+    if (in != STDIN_FILENO)
+      close(in);
   } else if (strcmp(cmd, "run"))
     return -1;
   signal(SIGINT, halt);

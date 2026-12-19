@@ -165,6 +165,7 @@ static int collect(void) {
       usleep(40000);
       continue;
     }
+    failed = 0;
     if (rc == 1) {
       fmt(next[n].no, sizeof next[n].no, "%s", ch->no);
       fmt(next[n].url, sizeof next[n].url, "%s", url);
@@ -175,12 +176,10 @@ static int collect(void) {
   int total = c->n;
   catalog_release(c);
   if (invalid) {
-    archive_fail = 2;
     free(next);
     return -2;
   }
   if (failed >= 3) {
-    archive_fail = 1;
     free(next);
     return -1;
   }
@@ -218,7 +217,9 @@ static void *archive_worker(void *arg) {
       continue;
     }
     if (rc < 0) {
+      pthread_mutex_lock(&archive_mu);
       archive_fail = rc == -2 ? 2 : 1;
+      pthread_mutex_unlock(&archive_mu);
       int seconds = rc == -2 ? cfg.operator_retry : cfg.net_retry;
       for (int i = 0; i < seconds && !archive_stop_flag && !stopping; i++)
         usleep(1000000);

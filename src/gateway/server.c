@@ -6,7 +6,7 @@ typedef struct {
   bool v6;
   uint32_t ip;
 } Client;
-static int connections;
+static int connections, active_uhd;
 // Availability of an advertised entry does not establish playback rights.
 static const char *source_archive_status(const Health *h) {
 #ifndef GW_TEST_FEED
@@ -131,24 +131,33 @@ static void handle(int fd, bool v6, uint32_t peer) {
       error_response(fd, 404);
       return;
     }
-    int code = stream_url(ch, q, url, sizeof url, time(NULL));
-    catalog_release(list);
-    if (code != 200) {
-      error_response(fd, code);
-      return;
-    }
+    // Reserve capacity before requesting a fresh replay URL from the platform.
+    bool uhd = strcasestr(ch->name, "4K") || strcasestr(ch->name, "8K") ||
+               strcasestr(ch->name, "UHD");
     pthread_mutex_lock(&mu);
-    bool full = state.active >= cfg.clients;
-    if (!full)
+    bool full = state.active >= cfg.clients ||
+                (uhd && cfg.uhd_clients && active_uhd >= cfg.uhd_clients);
+    if (!full) {
       state.active++;
+      if (uhd)
+        active_uhd++;
+    }
     pthread_mutex_unlock(&mu);
     if (full) {
+      catalog_release(list);
       error_response(fd, 503);
       return;
     }
-    relay(fd, url);
+    int code = stream_url(ch, q, url, sizeof url, time(NULL));
+    catalog_release(list);
+    if (code == 200)
+      relay(fd, url);
+    else
+      error_response(fd, code);
     pthread_mutex_lock(&mu);
     state.active--;
+    if (uhd)
+      active_uhd--;
     pthread_mutex_unlock(&mu);
   } else
     error_response(fd, 404);

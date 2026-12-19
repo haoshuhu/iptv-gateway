@@ -39,9 +39,15 @@ done
 ln -s ../lib/iptv-gateway/iptv-gateway "$pkg/usr/bin/iptv-gateway"
 cp -R /tree/LICENSES "$pkg/usr/share/iptv-gateway/"
 install -m755 /tree/deploy/openwrt/iptv-gateway.init "$pkg/etc/init.d/iptv-gateway"
+# The vendor snapshot may have apk or opkg. Install the static files independently.
+if [[ "$1" == *-bcm53xx-generic_* ]]; then
+  [[ "$arch" == arm_cortex-a9 ]]
+  tar -czf "/out/iptv-gateway-k2pb1-$arch.tar.gz" -C "$pkg" usr etc
+  exit 0
+fi
 cat > "$pkg/CONTROL/control" <<EOF
 Package: iptv-gateway
-Version: 1.1.0-1
+Version: 1.2.0-1
 Architecture: $arch
 Section: net
 Priority: optional
@@ -50,4 +56,4 @@ Description: Dual-stack IPTV gateway with private media backend
 EOF
 export SOURCE_DATE_EPOCH=1704067200
 scripts/ipkg-build "$pkg" /out
-tar -xOzf /out/iptv-gateway_1.1.0-1_*.ipk ./data.tar.gz | tar tzf -
+tar -xOzf /out/iptv-gateway_1.2.0-1_*.ipk ./data.tar.gz | tar tzf -

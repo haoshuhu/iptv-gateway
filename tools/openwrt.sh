@@ -1,8 +1,10 @@
 #!/bin/sh
 set -eu
 cd "$(dirname "$0")/.."
-target=${1:?mt7620, mt7621, mt7623 or filogic}
-profile=${MEMORY_PROFILE:-64}
+target=${1:?k2pb1, mt7620, mt7621, mt7623 or filogic}
+default=64
+if [ "$target" = k2pb1 ]; then default=128; fi
+profile=${MEMORY_PROFILE:-$default}
 case "$profile" in 64|128|256) ;; *) echo 'MEMORY_PROFILE must be 64, 128 or 256.' >&2; exit 2;; esac
 tools/get-sdk.sh "$target"
 sdk=$(awk -v t="$target" '$1==t {print $4}' deploy/openwrt/sdk.lock)

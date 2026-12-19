@@ -3,7 +3,7 @@
 typedef struct {
   FILE *fp;
   long long left;
-  bool chunks;
+  bool chunks, local;
   size_t chunk_left;
 } Source;
 static int dial(const char *host, const char *port) {
@@ -56,7 +56,9 @@ static int open_source(const char *input, Source *s) {
       if (fmt(target, sizeof target, "/%s/%s", rtsp ? "rtsp" : "rtp", dest) < 0)
         return 400;
       fd = socket_local(cfg.socket, false);
+      s->local = true;
     } else if (!strncmp(url, "http://", 7)) {
+      s->local = false;
       char *start = url + 7, *path = strchr(start, '/');
       if (!path || path - start > 300 || path == start)
         return 400;
@@ -104,6 +106,11 @@ static int open_source(const char *input, Source *s) {
       close(fd);
       return 502;
     }
+#ifdef __linux__
+    // No stdio read-ahead: splice must start immediately after the first TS packet.
+    if (s->local && setvbuf(fp, NULL, _IONBF, 0))
+      s->local = false;
+#endif
     int code = 0;
     if (!fgets(line, sizeof line, fp) ||
         sscanf(line, "HTTP/%*s %d", &code) != 1) {
@@ -150,6 +157,10 @@ static int open_source(const char *input, Source *s) {
   return 502;
 }
 static ssize_t source_read(Source *s, void *buf, size_t cap) {
+  if (ferror(s->fp))
+    return -1;
+  if (feof(s->fp))
+    return s->chunks || s->left > 0 ? -1 : 0;
   if (s->chunks) {
     if (!s->chunk_left) {
       char line[128], *end;
@@ -172,8 +183,12 @@ static ssize_t source_read(Source *s, void *buf, size_t cap) {
     return ferror(s->fp) || s->chunks || s->left > 0 ? -1 : 0;
   if (s->chunks) {
     s->chunk_left -= n;
-    if (!s->chunk_left && (fgetc(s->fp) != '\r' || fgetc(s->fp) != '\n'))
-      return -1;
+    if (!s->chunk_left) {
+      char terminator[2];
+      if (ferror(s->fp) || feof(s->fp) ||
+          fread(terminator, 1, 2, s->fp) != 2 || memcmp(terminator, "\r\n", 2))
+        return -1;
+    }
   } else if (s->left >= 0)
     s->left -= n;
   return (ssize_t)n;
@@ -209,6 +224,53 @@ int fetch(const char *url, void *out, size_t cap, size_t *len) {
   fclose(s.fp);
   return result;
 }
+#ifdef __linux__
+// Return false to continue with source_read. Never lose bytes already in the pipe.
+static bool relay_local_splice(int out, int src) {
+  int p[2];
+  if (pipe2(p, O_CLOEXEC))
+    return false;
+  bool finished = true;
+  while (!stopping) {
+    ssize_t pending = splice(src, NULL, p[1], NULL, 65536, 0);
+    if (pending < 0 && errno == EINTR)
+      continue;
+    if (pending <= 0) {
+      finished = pending == 0 || errno == EAGAIN || errno == ETIMEDOUT;
+      break;
+    }
+    while (pending > 0 && !stopping) {
+      ssize_t n = splice(p[0], NULL, out, NULL, (size_t)pending, 0);
+      if (n > 0) {
+        pending -= n;
+        continue;
+      }
+      if (n < 0 && errno == EINTR)
+        continue;
+      if (n < 0 && (errno == EINVAL || errno == ENOSYS || errno == EOPNOTSUPP ||
+                    errno == EPERM)) {
+        char buf[4096];
+        while (pending > 0) {
+          size_t len = (size_t)pending < sizeof buf ? (size_t)pending : sizeof buf;
+          n = read(p[0], buf, len);
+          if (n < 0 && errno == EINTR)
+            continue;
+          if (n <= 0 || write_all(out, buf, (size_t)n))
+            goto done;
+          pending -= n;
+        }
+        finished = false;
+      }
+      goto done;
+    }
+  }
+done:
+  close(p[0]);
+  close(p[1]);
+  return finished;
+}
+#endif
+
 int relay(int fd, const char *url) {
   Source s = {0};
   int code = open_source(url, &s);
@@ -232,12 +294,17 @@ int relay(int fd, const char *url) {
   const char *head =
       "HTTP/1.1 200 OK\r\nContent-Type: video/mp2t\r\nCache-Control: "
       "no-store\r\nConnection: close\r\n\r\n";
-  if (!write_all(fd, head, strlen(head))) {
-    do {
-      if (write_all(fd, buf, n))
+  if (!write_all(fd, head, strlen(head)) && !write_all(fd, buf, (size_t)n)) {
+#ifdef __linux__
+    if (s.local && !s.chunks && s.left < 0 &&
+        relay_local_splice(fd, fileno(s.fp))) {
+      fclose(s.fp);
+      return 0;
+    }
+#endif
+    while (!stopping && (n = source_read(&s, buf, sizeof buf)) > 0)
+      if (write_all(fd, buf, (size_t)n))
         break;
-      n = source_read(&s, buf, sizeof buf);
-    } while (n > 0 && !stopping);
   }
   fclose(s.fp);
   return 0;

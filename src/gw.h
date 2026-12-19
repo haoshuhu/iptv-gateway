@@ -32,6 +32,7 @@
 #define NUMBERS(X) \
   X(port4, 1, 65535) \
   X(port6, 1, 65535) \
+  X(uhd_clients, 0, 256) \
   X(clients, 1, 256) \
   X(buffers, 128, 262144) \
   X(workers, 1, 32) \

@@ -192,7 +192,7 @@ for f in Path("dist").rglob("*"):
     if not f.is_file():
         continue
     count += 1
-    if f.suffix == ".ipk":
+    if f.suffix == ".ipk" or f.name.endswith(".tar.gz"):
         archive(f.read_bytes(), str(f))
     else:
         scan(str(f), f.read_bytes())

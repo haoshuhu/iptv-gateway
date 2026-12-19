@@ -245,7 +245,19 @@ void guide_get(int fd, bool gzip, bool v6) {
                 "HTTP/1.1 200 OK\r\nContent-Type: %s\r\nCache-Control: "
                 "private, no-store\r\nConnection: close\r\n\r\n",
                 gzip ? "application/gzip" : "application/xml; charset=utf-8");
-  gzFile z = gzip ? gzdopen(dup(fd), "wb3") : NULL;
+  gzFile z = NULL;
+  if (gzip) {
+    int copy = fcntl(fd, F_DUPFD_CLOEXEC, 0);
+    if (copy >= 0) {
+#ifdef GW_ROUTER
+      z = gzdopen(copy, "wb1");
+#else
+      z = gzdopen(copy, "wb3");
+#endif
+      if (!z)
+        close(copy);
+    }
+  }
   if (!rows || (gzip && !z) || write_all(fd, head, len))
     goto out;
   // Preserve the XML verbatim except for channel icons. Tags may span

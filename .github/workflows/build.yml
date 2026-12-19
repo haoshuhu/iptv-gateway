@@ -22,7 +22,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        target: [mt7620, mt7621, mt7623, filogic]
+        include:
+          - target: mt7620
+            package: dist/openwrt-mt7620-64mib/*.ipk
+          - target: k2pb1
+            package: dist/openwrt-k2pb1-128mib/*.tar.gz
     steps:
       - uses: actions/checkout@v4
         with:
@@ -33,5 +37,6 @@ jobs:
       - run: python3 tools/audit.py
       - uses: actions/upload-artifact@v4
         with:
-          name: iptv-gateway-openwrt-${{ matrix.target }}-64mib
-          path: dist/openwrt-${{ matrix.target }}-64mib/*.ipk
+          name: iptv-gateway-openwrt-${{ matrix.target }}
+          path: ${{ matrix.package }}
+          if-no-files-found: error
