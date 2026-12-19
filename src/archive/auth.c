@@ -2,6 +2,7 @@
  * from the local stbauth project; personal values live only in user.conf. */
 #include "gw.h"
 #include "archive/auth.h"
+#include "epg/parser.h"
 #include <syslog.h>
 
 #define SID_LEN 32
@@ -705,10 +706,16 @@ static int tvod_check(const char *sid)
         return -1;
     }
     int ok = 0;
-    if (r.status == 200 && !strstr(r.body, "rebuildsession") &&
-        !strstr(r.body, "SessionExpired")) {
-        const char *p = strstr(r.body, "\"playUrl\":\"");
-        if (p && strncmp(p + 11, "rtsp:", 5) == 0)
+    if (r.status >= 500 || r.status == 408 || r.status == 429) {
+        last_net_error = 1;
+        ok = -1;
+    } else if (r.status == 200 && r.body && !strstr(r.body, "rebuildsession") &&
+               !strstr(r.body, "SessionExpired")) {
+        const char *end = r.body + r.len;
+        const char *v = json_value(r.body, end, "playUrl");
+        char url[1024];
+        if (v && v < end && *v == '"' && json_decode(v, end, url, sizeof url) &&
+            !strncmp(url, "rtsp://", 7))
             ok = 1;
     }
     resp_free(&r);
@@ -910,9 +917,9 @@ static pthread_mutex_t auth_mu = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t auth_cv;
 static pthread_t auth_thread;
 static int thread_started;
-static int auth_stopping;
+static _Atomic int auth_stopping;
 static int auth_state = AUTH_STARTING;
-static unsigned long auth_generation;
+static unsigned long auth_generation, session_version;
 static int ever_ready;
 static char active_sid[SID_LEN + 1];
 static time_t sid_at;
@@ -961,15 +968,16 @@ static void store_sid(const char *sid)
     snprintf(active_sid, sizeof(active_sid), "%s", sid);
     sid_at = time(NULL);
     auth_state = AUTH_READY;
+    session_version++;
     ever_ready = 1;
     checks_done = 0;
-    pthread_mutex_unlock(&auth_mu);
     pthread_mutex_lock(&mu);
     state.auth_state = AUTH_READY;
     state.auth_ready = 1;
     state.auth_since = (int)sid_at;
     state.auth_checks = 0;
     pthread_mutex_unlock(&mu);
+    pthread_mutex_unlock(&auth_mu);
 }
 
 static void drop_sid(int st)
@@ -1163,23 +1171,32 @@ bool auth_ever_ready(void)
     return ever;
 }
 
-int auth_cookie(char *out, size_t cap)
+unsigned long auth_session_version(void)
 {
-    int st, ready, ever;
-    auth_snapshot(&st, &ready, &ever);
-    if (!ready || cap < SID_LEN + 1)
-        return -1;
     pthread_mutex_lock(&auth_mu);
-    memcpy(out, active_sid, SID_LEN + 1);
+    unsigned long version = session_version;
     pthread_mutex_unlock(&auth_mu);
-    return 0;
+    return version;
 }
 
-void auth_invalidate(void)
+static int auth_cookie(char *out, unsigned long *version)
+{
+    pthread_mutex_lock(&auth_mu);
+    int ready = auth_state == AUTH_READY && sid_ok(active_sid);
+    if (ready) {
+        memcpy(out, active_sid, SID_LEN + 1);
+        *version = session_version;
+    }
+    pthread_mutex_unlock(&auth_mu);
+    return ready ? 0 : -1;
+}
+
+static void auth_invalidate(unsigned long version)
 {
     int changed = 0;
     pthread_mutex_lock(&auth_mu);
-    if (auth_state == AUTH_READY) {
+    // A delayed rejection belongs only to the session used for that request.
+    if (auth_state == AUTH_READY && version == session_version) {
         volatile char *p = active_sid;
         for (size_t i = 0; i < sizeof active_sid; ++i)
             p[i] = 0;
@@ -1243,7 +1260,8 @@ int auth_platform_get(const char *path, char *out, size_t outcap, size_t *outlen
     if (outlen)
         *outlen = 0;
     char sid[SID_LEN + 1];
-    if (auth_cookie(sid, sizeof(sid)) != 0)
+    unsigned long version;
+    if (auth_cookie(sid, &version) != 0)
         return -3;
     char hdr[1024];
     if (stb_platform_headers(hdr, sizeof(hdr)) != 0) {
@@ -1254,7 +1272,6 @@ int auth_platform_get(const char *path, char *out, size_t outcap, size_t *outlen
     int rc = http_req(auth_epg_host, auth_epg_port, "GET", path, hdr, sid, NULL, &r);
     memset(sid, 0, sizeof(sid));
     if (rc != 0) {
-        last_net_error = 1;
         resp_free(&r);
         return -1;
     }
@@ -1264,7 +1281,7 @@ int auth_platform_get(const char *path, char *out, size_t outcap, size_t *outlen
         (r.body && (strstr(r.body, "rebuildsession") ||
                     strstr(r.body, "SessionExpired")))) {
         resp_free(&r);
-        auth_invalidate();
+        auth_invalidate(version);
         return -2;
     }
     if (status != 200 || !r.body) {

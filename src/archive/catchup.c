@@ -101,9 +101,9 @@ static int try_one(const Channel *ch, const char *no, const char *qstart,
   }
   int status = auth_platform_get(path, body, 65536, &len);
   int rc = 0;
-  if (status == -2)
+  if (status == -2 || status == -3)
     rc = -2;
-  else if (status == -1)
+  else if (status == -1 || status >= 500 || status == 408 || status == 429)
     rc = -1;
   else if (status == 200) {
     const char *end = body + len, *v = json_value(body, end, "playUrl");
@@ -197,6 +197,7 @@ static int collect(void) {
 
 static void *archive_worker(void *arg) {
   (void)arg;
+  bool retried = false;
   while (!archive_stop_flag && !stopping) {
 #ifdef GW_TEST_AUTH
     if (auth_test_bypass()) {
@@ -210,6 +211,7 @@ static void *archive_worker(void *arg) {
         usleep(100000);
       continue;
     }
+    unsigned long version = auth_session_version();
     int rc = collect();
     if (rc > 0) {
       for (int i = 0; i < 20 && !archive_stop_flag && !stopping; i++)
@@ -221,9 +223,19 @@ static void *archive_worker(void *arg) {
       archive_fail = rc == -2 ? 2 : 1;
       pthread_mutex_unlock(&archive_mu);
       int seconds = rc == -2 ? cfg.operator_retry : cfg.net_retry;
-      for (int i = 0; i < seconds && !archive_stop_flag && !stopping; i++)
-        usleep(1000000);
+      // Retry an interrupted scan once on a fresh login. Repeated rejection
+      // must still respect the configured backoff.
+      bool retry = false;
+      for (int i = 0; i < seconds && !archive_stop_flag && !stopping; i++) {
+        if (rc == -2 && !retried && auth_session_version() != version) {
+          retry = true;
+          break;
+        }
+        sleep(1);
+      }
+      retried = retry;
     } else {
+      retried = false;
       for (int i = 0; i < cfg.refresh && !archive_stop_flag && !stopping; i++)
         usleep(1000000);
     }

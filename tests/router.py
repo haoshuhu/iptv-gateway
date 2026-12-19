@@ -200,6 +200,7 @@ def exercise(root, rtsp, logos):
     portal = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Portal)
     portal.token_calls = portal.auth_calls = portal.login_calls = portal.tvod_calls = 0
     portal.redirect_calls = 0
+    portal.expire_next = False
     threading.Thread(target=portal.serve_forever, daemon=True).start()
     auth_env = {
         "GW_TEST_AUTH_PORTAL": f"127.0.0.1:{portal.server_port}",

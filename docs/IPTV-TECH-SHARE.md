@@ -190,7 +190,7 @@ GetAuthInfo('@@00000002<时间戳><序列>')
 
 > **这一步在干嘛**：平台说"证明你是机顶盒，先算个签名给我看"。
 
-对应代码见 [auth.c · try_auth_dynamic L823–905](../src/archive/auth.c#L823-L905)。
+对应代码见 [auth.c · try_auth_dynamic L830–912](../src/archive/auth.c#L830-L912)。
 
 #### 3.2 第二步，本地计算"签名"（Authenticator）—— 核心加密
 
@@ -338,7 +338,7 @@ des_key=13572468
 
 > **这一步在干嘛**：机顶盒本地把"挑战 + 自己的身份 + 密码"用 DES 加密成签名。平台收到后用同样规则验算，对得上就认你是正版机顶盒。**密码就是密钥**，所以这套东西不能外泄。
 
-对应代码见 [auth.c · try_auth_dynamic L823–905](../src/archive/auth.c#L823-L905)。
+对应代码见 [auth.c · try_auth_dynamic L830–912](../src/archive/auth.c#L830-L912)。
 
 ##### 3.2.1 怎么从抓包拿到密钥？（先纠正一个常见误解）
 
@@ -423,7 +423,7 @@ X-Frame-SessionID: 0123456789ABCDEF0123456789ABCDEF
 >
 > **安全观察**：该平台对挑战新鲜度的校验较宽松（实测同一份旧 `Authenticator` 在有效期内可重复使用）。这是平台侧的一个安全弱点，也说明**业务密码属于敏感信息、每户应保持独立**。本文仅作技术记录，不提供利用方法。
 
-对应代码见 [auth.c · try_auth_dynamic L823–905](../src/archive/auth.c#L823-L905)。
+对应代码见 [auth.c · try_auth_dynamic L830–912](../src/archive/auth.c#L830-L912)。
 
 #### 3.4 第四步，完成登录链（拿 EPG 会话）
 
@@ -441,13 +441,19 @@ X-Frame-SessionID: 0123456789ABCDEF0123456789ABCDEF
 
 > **这一步在干嘛**：会员卡只是"身份"，还要在 EPG 系统里"激活"一下，回看接口才认。第 5 步 `funcportalauth.jsp` 是关键，漏了它 TVOD 会返回 200 但空内容。
 
-对应代码见 [auth.c · finish_login L718–821](../src/archive/auth.c#L718-L821)。
+对应代码见 [auth.c · finish_login L725–828](../src/archive/auth.c#L725-L828)。
 
 #### 3.5 会话（JSESSIONID）能活多久？怎么续？
 
 JSESSIONID 像平台发给终端的临时通行证，不需要用户抄进配置。网关在后台每 30 分钟检查会话，每 24 小时尝试更新。更新失败时保留仍有效的会话，按网络或平台拒绝的重试间隔再试。确认会话失效后重新登录；回看取址时被平台判定失效，也会立刻重新登录，不等下一次定时检查。登录、维护会话和读取回看资格都在 `iptv-gateway` 内完成。
 
-对应代码见 [auth.c · auth_worker L1008–1098](../src/archive/auth.c#L1008-L1098) · [auth.c · auth_start L1100–1129](../src/archive/auth.c#L1100-L1129) · [auth.c · auth_health L1227–1236](../src/archive/auth.c#L1227-L1236) · [server.c · wait_for_auth L262–280](../src/gateway/server.c#L262-L280)。
+**为什么直播能看，回看却会消失？** 直播可直接收组播，回看要向平台取播放地址。通行证失效时，网关暂时隐藏回看入口。检查 `/health` 时要一起看 `auth`、`catchup` 和 `archive_status`。登录恢复为 `ready` 后，还要确认回看数量已经恢复，并实际播放一段。30 分钟是网关主动检查的间隔，平台具体多久判定空闲会话失效仍未确定。
+
+**多路录制时怎么办？** 两个请求拿同一张通行证出发。第一个发现过期，通知后台换证。第二个即使晚到，也只能报告出发时那张证失效，不能作废刚换到的新证。遇到过期的请求本身可能返回 503，登录恢复后需要重试。如果正在整理回看目录，换证成功后会尽快重扫一次，连续遭拒再按 `operator_retry` 等待。定时检查遇到 408、429 或 5xx 时保留当前会话，按 `net_retry` 重试。
+
+对应代码见 [auth.c · auth_wait L934–950](../src/archive/auth.c#L934-L950) · [auth.c · auth_invalidate L1194–1217](../src/archive/auth.c#L1194-L1217) · [auth.c · tvod_check L679–723](../src/archive/auth.c#L679-L723) · [catchup.c · archive_worker L198–244](../src/archive/catchup.c#L198-L244)。
+
+对应代码见 [auth.c · auth_worker L1016–1106](../src/archive/auth.c#L1016-L1106) · [auth.c · auth_start L1108–1137](../src/archive/auth.c#L1108-L1137) · [auth.c · auth_health L1244–1253](../src/archive/auth.c#L1244-L1253) · [server.c · wait_for_auth L262–280](../src/gateway/server.c#L262-L280)。
 
 #### 3.6 用户到底要填哪些资料？这些资料在哪一步使用？
 
@@ -485,7 +491,7 @@ JSESSIONID 像平台发给终端的临时通行证，不需要用户抄进配置
 
 点开回看节目时，网关优先按这次选择的频道和起止时间向平台申请播放地址。如果平台提示会话失效，网关直接返回 503。遇到其他取址失败时，网关会查找后台先前保存在内存里的同频道地址，带上本次回看时段再试。缓存中的令牌可能已经过期，找到地址也可能播放失败。没有可用地址时返回 503。
 
-对应代码见 [catchup.c · archive_stream_url L340–383](../src/archive/catchup.c#L340-L383)。
+对应代码见 [catchup.c · archive_stream_url L352–395](../src/archive/catchup.c#L352-L395)。
 
 ##### easip 和 networkid 是谁先发的？
 
@@ -495,7 +501,7 @@ JSESSIONID 像平台发给终端的临时通行证，不需要用户抄进配置
 
 六项不参与签名的资料仍是登录和播放所需的信息。它们像信封上的投递信息，不在封签里，却不能省略。stb_ip 不是 lan_ip 的另一个名字，serterminalno、easip 和 networkid 也不是同一个参数；型号与 UA 不能互相代替。
 
-对应代码见 [auth.c · try_auth_dynamic L823–905](../src/archive/auth.c#L823-L905) · [auth.c · finish_login L718–821](../src/archive/auth.c#L718-L821)。
+对应代码见 [auth.c · try_auth_dynamic L830–912](../src/archive/auth.c#L830-L912) · [auth.c · finish_login L725–828](../src/archive/auth.c#L725-L828)。
 
 对应代码见 [config.c · parse L122–234](../src/config/config.c#L122-L234)。
 
@@ -579,7 +585,7 @@ http://127.0.0.1:31090/tv?ch=301
 3. 网关后台按频道收集回看能力。播放器点播时按节目时间请求可用目标。某频道列有回看，仍可能因为节目尚未结束、内容限制或上游异常而失败。
 4. 电视收到正确时段的节目，才算回看验证通过。只看 `catchup` 计数或检查视频包头，无法证明画面对应昨天的新闻。
 
-对应代码见 [playlist.c · playlist_get L3–55](../src/playlist/playlist.c#L3-L55) · [playlist.c · stream_url L75–116](../src/playlist/playlist.c#L75-L116) · [catchup.c · archive_available L252–264](../src/archive/catchup.c#L252-L264) · [catchup.c · operator_archive_status L385–402](../src/archive/catchup.c#L385-L402) · [unit.c · main L5–114](../tests/unit.c#L5-L114)。
+对应代码见 [playlist.c · playlist_get L3–55](../src/playlist/playlist.c#L3-L55) · [playlist.c · stream_url L75–116](../src/playlist/playlist.c#L75-L116) · [catchup.c · archive_available L264–276](../src/archive/catchup.c#L264-L276) · [catchup.c · operator_archive_status L397–414](../src/archive/catchup.c#L397-L414) · [unit.c · main L5–114](../tests/unit.c#L5-L114)。
 
 #### 4.7 为什么没有“频道来源”让用户选？
 
@@ -1000,7 +1006,7 @@ lan=192.168.18.0/24
 | [`timeout` L92–94](../config/defaults.conf#L92-L94) | **网络读写超时秒数**  例如 12。线路慢时可适当延长。 范围 1 至 180。 默认 `12`。不增加单次缓冲，延长慢连接持有内存的时间。 [transport.c L40–164](../src/stream/transport.c#L40-L164) |
 | [`refresh` L96–98](../config/defaults.conf#L96-L98) | **频道刷新间隔秒数**  例如 21600 等于 6 小时，无人观看也会刷新。 范围 1 至 604800。 默认 `21600`。刷新时新旧目录短暂共存，索引下载最多 1 MiB，缩短间隔增加网络和 CPU 开销。 [timer.c L28–84](../src/scheduler/timer.c#L28-L84) |
 | [`net_retry` L100–102](../config/defaults.conf#L100-L102) | **网络失败重试秒数**  例如 60，失败后等一分钟再试。鉴权时遇到网络故障也用这个间隔。 范围 1 至 86400。 默认 `60`。不额外分配常驻缓存。 [timer.c L8–12](../src/scheduler/timer.c#L8-L12) |
-| [`operator_retry` L104–106](../config/defaults.conf#L104-L106) | **挑战鉴权被拒后的重试秒数**  例如 900，运营商明确拒绝后等 15 分钟，不要频繁尝试登录。 范围 1 至 86400。 默认 `900`。失败重试只保留状态，不保存额外请求内容。 [auth.c L1008–1098](../src/archive/auth.c#L1008-L1098) |
+| [`operator_retry` L104–106](../config/defaults.conf#L104-L106) | **挑战鉴权被拒后的重试秒数**  例如 900，运营商明确拒绝后等 15 分钟，不要频繁尝试登录。 范围 1 至 86400。 默认 `900`。失败重试只保留状态，不保存额外请求内容。 [auth.c L1016–1106](../src/archive/auth.c#L1016-L1106) |
 
 ##### 台标
 
@@ -1029,7 +1035,7 @@ lan=192.168.18.0/24
 
 | 参数与模板行 | 怎么选，影响什么 |
 |---|---|
-| [`fallback_offset` L166–168](../config/defaults.conf#L166-L168) | **缺少直播源时回退秒数**  例如 7200，频道有回看入口时从两小时前开始。 范围 60 至 604800。 默认 `7200`。只改变请求时间，不缓存视频。 [catchup.c L340–383](../src/archive/catchup.c#L340-L383) |
+| [`fallback_offset` L166–168](../config/defaults.conf#L166-L168) | **缺少直播源时回退秒数**  例如 7200，频道有回看入口时从两小时前开始。 范围 60 至 604800。 默认 `7200`。只改变请求时间，不缓存视频。 [catchup.c L352–395](../src/archive/catchup.c#L352-L395) |
 | [`default_duration` L170–172](../config/defaults.conf#L170-L172) | **默认回看时长秒数**  例如 3600 表示一小时。 范围 1 至 604800。 默认 `3600`。只改变时间参数，不预先下载视频。 [playlist.c L75–116](../src/playlist/playlist.c#L75-L116) |
 | [`min_duration` L174–176](../config/defaults.conf#L174-L176) | **最短请求时长秒数**  例如 60，限制用时长发起的回看。 范围 1 至 604800。 默认 `60`。无额外内存开销。 [playlist.c L75–116](../src/playlist/playlist.c#L75-L116) |
 | [`max_duration` L178–180](../config/defaults.conf#L178-L180) | **最长请求时长秒数**  例如 21600 表示六小时。 范围 1 至 604800。 默认 `21600`。不预分配视频空间，长时间播放持续占用一路连接。 [playlist.c L75–116](../src/playlist/playlist.c#L75-L116) |
@@ -1046,8 +1052,8 @@ lan=192.168.18.0/24
 |---|---|
 | [`user_id` L6–8](../config/user.conf.example#L6-L8) | **用户编号**　区分哪一户开通了电视业务。仅保存一个定长字符串，运行时不写闪存。 [config.c L122–234](../src/config/config.c#L122-L234) |
 | [`stbid` L10–12](../config/user.conf.example#L10-L12) | **机顶盒编号**　区分哪一台设备在使用业务。仅保存一个定长字符串，运行时不写闪存。 [config.c L122–234](../src/config/config.c#L122-L234) |
-| [`stbtype` L14–16](../config/user.conf.example#L14-L16) | **机顶盒型号**　取挑战和门户激活请求中的型号原值；不参与加密签名。仅保存一个定长字符串，运行时不写闪存。 [auth.c L823–905](../src/archive/auth.c#L823-L905) |
-| [`stb_ua` L18–20](../config/user.conf.example#L18-L20) | **机顶盒 User-Agent**　抓包请求头中的完整 User-Agent，用于平台 HTTP 和 RTSP 请求；不参与加密签名。仅保存一个定长字符串，运行时随 HTTP 头和临时媒体配置使用。 [auth.c L663–667](../src/archive/auth.c#L663-L667) |
+| [`stbtype` L14–16](../config/user.conf.example#L14-L16) | **机顶盒型号**　取挑战和门户激活请求中的型号原值；不参与加密签名。仅保存一个定长字符串，运行时不写闪存。 [auth.c L830–912](../src/archive/auth.c#L830-L912) |
+| [`stb_ua` L18–20](../config/user.conf.example#L18-L20) | **机顶盒 User-Agent**　抓包请求头中的完整 User-Agent，用于平台 HTTP 和 RTSP 请求；不参与加密签名。仅保存一个定长字符串，运行时随 HTTP 头和临时媒体配置使用。 [auth.c L664–668](../src/archive/auth.c#L664-L668) |
 | [`lan_ip` L22–24](../config/user.conf.example#L22-L24) | **机顶盒局域网 IPv4**　设备在家里网络中的地址。仅保存一个定长字符串，不修改系统网络。 [config.c L122–234](../src/config/config.c#L122-L234) |
 | [`mac` L26–28](../config/user.conf.example#L26-L28) | **机顶盒网卡地址**　用来标识设备的网卡。仅保存一个定长字符串，运行时不写闪存。 [config.c L122–234](../src/config/config.c#L122-L234) |
 | [`stb_ip` L30–32](../config/user.conf.example#L30-L32) | **机顶盒业务 IPv4**　不参与加密签名。按抓包中登录表单的 StbIP 如实填写。仅保存一个定长字符串，不修改设备网卡或系统路由。 [config.c L122–234](../src/config/config.c#L122-L234) |
@@ -1125,7 +1131,7 @@ Linux 上，网关先按原规则检查请求地址、HTTP 响应和首个 188 �
 | 鉴权、回看目录和录制 | 登录线程等待定时唤醒，回看目录逐台查询。保留网络失败 60 秒、平台拒绝 900 秒的重试间隔。录制任务分批启动，先减每个任务的分片数，避免同时向平台索取过多回看地址。 |
 | 取节目单时切台失败 | `aux_clients` 只抬高总连接上限，节目单和台标也可能占满全部连接。降低它不能单独限制压缩任务。现有并发限制按路数和频道名判断，不会依据 CPU 占用自动降载。 |
 
-对应代码见 [timer.c · scheduler L28–84](../src/scheduler/timer.c#L28-L84) · [guide.c · from_days L115–173](../src/epg/guide.c#L115-L173) · [logo.c · logo_get L145–164](../src/logo/logo.c#L145-L164) · [auth.c · auth_worker L1008–1098](../src/archive/auth.c#L1008-L1098) · [catchup.c · archive_worker L198–232](../src/archive/catchup.c#L198-L232) · [server.c · serve L282–408](../src/gateway/server.c#L282-L408)。
+对应代码见 [timer.c · scheduler L28–84](../src/scheduler/timer.c#L28-L84) · [guide.c · from_days L115–173](../src/epg/guide.c#L115-L173) · [logo.c · logo_get L145–164](../src/logo/logo.c#L145-L164) · [auth.c · auth_worker L1016–1106](../src/archive/auth.c#L1016-L1106) · [catchup.c · archive_worker L198–244](../src/archive/catchup.c#L198-L244) · [server.c · serve L282–408](../src/gateway/server.c#L282-L408)。
 
 **下一步优先测什么？** 先在真机同时播放 4K、打开节目单并切台，记录每秒吞吐、CPU 空闲、软中断和切台时间。若多份节目单同时压缩造成卡顿，优先单独限制并行压缩数，给播放留连接。64 MiB 档仍建议错开客户端更新。回看目录、频道号和播放列表也有重复查表，但 118 个频道的规模下应先测量再引入索引。
 
@@ -1195,7 +1201,7 @@ Linux 上，网关先按原规则检查请求地址、HTTP 响应和首个 188 �
 
 每一项在 182 个采样点里取最大值。合计先在同一时刻相加，再找峰值。两路同时播放、第三路被拒和三次刷新都符合预期。这些数字只代表这轮短时模拟，实际路由器还要测无线转发、处理器负载和两路高码率节目。详见[本机线路验收](#第四部分-实际测到了什么)。
 
-对应代码见 [tools/router-test.sh L1–21](../tools/router-test.sh#L1-L21) · [router.py · process_pss L81–112](../tests/router.py#L81-L112) · [router.py · sample L115–136](../tests/router.py#L115-L136) · [router.py · exercise L139–279](../tests/router.py#L139-L279)。
+对应代码见 [tools/router-test.sh L1–21](../tools/router-test.sh#L1-L21) · [router.py · process_pss L81–112](../tests/router.py#L81-L112) · [router.py · sample L115–136](../tests/router.py#L115-L136) · [router.py · exercise L139–280](../tests/router.py#L139-L280)。
 
 ---
 
@@ -1272,7 +1278,7 @@ python3 ~/iptv-gateway/deploy/macos/service.py status
 
 `check` 只核对本地格式，启动后还要看 `auth=ready`。只改完文件而不重启，正在运行的进程不会重新读入认证资料。
 
-对应代码见 [config.c · parse L122–234](../src/config/config.c#L122-L234) · [config.c · configure L346–442](../src/config/config.c#L346-L442) · [auth.c · try_auth_dynamic L823–905](../src/archive/auth.c#L823-L905) · [auth.c · finish_login L718–821](../src/archive/auth.c#L718-L821)。
+对应代码见 [config.c · parse L122–234](../src/config/config.c#L122-L234) · [config.c · configure L346–442](../src/config/config.c#L346-L442) · [auth.c · try_auth_dynamic L830–912](../src/archive/auth.c#L830-L912) · [auth.c · finish_login L725–828](../src/archive/auth.c#L725-L828)。
 
 #### 10.3 频道、节目单和台标拿到了什么？
 

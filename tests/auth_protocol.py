@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Exercise the challenge login and independent renewal against a local portal."""
 
+from concurrent.futures import ThreadPoolExecutor
 import http.server
 import socket
 import json
@@ -58,6 +59,25 @@ class Portal(http.server.BaseHTTPRequestHandler):
         elif path.endswith("/TVOD_URLS.jsp"):
             self.server.tvod_calls += 1
             self.server.tvod_ua = self.headers.get("User-Agent")
+            query = parse_qs(urlsplit(self.path).query)
+            if query.get("channelNum") == ["7"] and getattr(self.server, "delay", False):
+                self.server.delay = False
+                self.server.pending.set()
+                self.server.release.wait(6)
+                self._send(b"SessionExpired")
+                return
+            if query.get("channelNum") == ["7"] and getattr(self.server, "expire_scan", False):
+                self.server.expire_scan = False
+                self._send(b"SessionExpired")
+                return
+            if getattr(self.server, "probe", None) and query.get("channelNum") == ["1"]:
+                probe = self.server.probe
+                self.server.probe = None
+                if probe == "busy":
+                    self._send(b"busy", status=503)
+                else:
+                    self._send(b'{"playUrl": "rtsp://127.0.0.1:554/fake"}')
+                return
             if self.server.expire_next:
                 self.server.expire_next = False
                 self._send(b"SessionExpired")
@@ -198,6 +218,42 @@ def main():
             wait_for(lambda: health().get("auth") == "ready", 5)
             wait_for(lambda: health().get("catchup") == 1, 5)
             print("PASS: invalidated session re-authenticates without waiting for the check interval")
+            srv.pending = threading.Event()
+            srv.release = threading.Event()
+            srv.delay = True
+            logins = srv.login_calls
+
+            def request_replay():
+                get("127.0.0.1", v4, "/tv?ch=7&b=20260101120000&d=900", expect=503)
+
+            with ThreadPoolExecutor(1) as pool:
+                old = pool.submit(request_replay)
+                assert srv.pending.wait(4)
+                srv.expire_next = True
+                request_replay()
+                wait_for(lambda: srv.login_calls > logins and health()["ok"], 5)
+                srv.release.set()
+                old.result()
+                time.sleep(0.3)
+                assert srv.login_calls == logins + 1 and health()["ok"]
+            print("PASS: delayed response cannot revoke a replacement session")
+
+        srv.expire_scan = True
+        logins = srv.login_calls
+        with gateway(exe, root, env):
+            wait_for(lambda: srv.login_calls >= logins + 2 and health()["catchup"] == 1, 8)
+            print("PASS: interrupted archive scan resumes with a new session")
+
+        env["GW_TEST_AUTH_CHECK_SECONDS"] = "1"
+        with gateway(exe, root, env):
+            wait_for(lambda: health()["catchup"] == 1)
+            logins = srv.login_calls
+            for case in ("spaced", "busy"):
+                srv.probe = case
+                wait_for(lambda: srv.probe is None, 5)
+                time.sleep(0.3)
+                assert health()["ok"] and srv.login_calls == logins
+            print("PASS: valid JSON whitespace and transient 503 preserve session")
         srv.shutdown()
 
 
