@@ -870,7 +870,7 @@ tools/openwrt.sh mt7620
 tar -xzf /tmp/iptv-gateway-k2pb1-arm_cortex-a9.tar.gz -C /
 
 # 小米路由 mini
-opkg install /tmp/xiaomi-mini-iptv-gateway_1.2.2-1_mipsel_24kc.ipk
+opkg install /tmp/xiaomi-mini-iptv-gateway_1.2.3-1_mipsel_24kc.ipk
 ```
 
 两种设备安装后均执行以下步骤。已有配置会保留，升级时请自行核对 `clients`、`uhd_clients` 和 `logo_max_bytes`。
@@ -1207,6 +1207,14 @@ Linux 上，网关先按原规则检查请求地址、HTTP 响应和首个 188 �
 
 ## 第四部分 实际测到了什么
 
+### v1.2.3 回看恢复修复
+
+v1.0.0、v1.1.0、v1.2.0、v1.2.1 和 v1.2.2 共用有缺陷的会话等待逻辑。会话失效后，即使网关已通知登录线程，它也可能继续睡到原定的六小时检查时间。这时直播还在播放，回看标记却全部消失。各平台均建议升级，保留私有配置，替换程序并重启，然后在播放器里刷新订阅。
+
+新版本每 30 分钟检查一次会话，确认失效时立即唤醒登录线程。并发录制时，旧请求的迟到响应不能作废新会话。回看目录扫描中断后会随新会话尽快重试一次。详见第三章 3.5 节。
+
+Mac 线路复测恢复 115 个回看入口，高清和 4K 回看同时下载并解码成功。首轮高清直播有一次 503，双栈复测八项通过。会话过期、迟到响应及目录恢复使用模拟平台复现。未在 K2P 真机上验证长时间空闲后的恢复。
+
 ### v1.2.2 修复记录（2026 年 12 月 19 日）
 
 - **IPv6 监听失败不再阻止启动**。系统没有 IPv6 或 IPv6 端口无法绑定时，网关继续只提供 IPv4，`status` 的 `v6_ready` 为 `false`，服务日志写明 `listening on IPv4 only`；IPv4 监听失败仍会使启动失败。集成测试使用测试开关模拟 IPv6 端口不可用，验证 IPv4 仍能提供播放列表。
@@ -1464,7 +1472,7 @@ IPv6 使用 `http://[::1]:31096/playlist.m3u?token=你的家庭令牌`，从本�
 | `dist/openwrt-k2pb1-128mib/` | K2P B1，arm_cortex-a9 静态 tar.gz | 128 MiB |
 | `dist/openwrt-mt7620-64mib/` | 小米路由 mini，mipsel_24kc IPK | 64 MiB |
 
-桌面包的 `bin/` 存放相互配套的 `iptv-gateway` 和 `rtp2httpd`，`share/iptv-gateway/LICENSES/` 存放第三方许可。路由器包另带 procd 服务脚本。发布时在 Apple Silicon Mac 准备 Rosetta、Docker 和两个架构的构建镜像，运行 `tools/release.sh`。六个安装包与摘要放入 `dist/v1.2.2/`，在该目录执行 `shasum -a 256 -c SHA256SUMS` 复核。
+桌面包的 `bin/` 存放相互配套的 `iptv-gateway` 和 `rtp2httpd`，`share/iptv-gateway/LICENSES/` 存放第三方许可。路由器包另带 procd 服务脚本。发布时在 Apple Silicon Mac 准备 Rosetta、Docker 和两个架构的构建镜像，运行 `tools/release.sh`。六个安装包与摘要放入 `dist/v1.2.3/`，在该目录执行 `shasum -a 256 -c SHA256SUMS` 复核。
 
 同一系统、同一 CPU 架构及 ABI 兼容的设备可以使用同一套二进制。64、128、256 MiB 是 `init` 生成配置时采用的默认策略。相同目标按不同档位编译，嵌入的配置内容会变，所以主程序的文件摘要可能不同。运行时使用设备上已有的 `defaults.conf`，换包或再次运行 `init` 会保留原配置。内存较大的同目标路由器可以安装 64 MiB 包，按需调整配置。较小设备应选保守设置，实际用量还取决于码率、同时播放路数和系统余量。
 
