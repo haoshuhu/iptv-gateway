@@ -149,7 +149,7 @@ class ReplayProbe(socketserver.StreamRequestHandler):
             self.wfile.write(b"RTSP/1.0 404 Not Found\r\nCSeq: 1\r\n\r\n")
 
 
-def replay_identity(exe, root, env, srv):
+def replay_primary(exe, root, env, srv):
     table = root / "channels.tsv"
     table.write_text("306\tSports HD\t001\t1\t\t127.0.0.1:5002\t6\tDemo\t006\n")
     guide = root / "guide.xml"
@@ -157,8 +157,9 @@ def replay_identity(exe, root, env, srv):
     v4 = port(socket.AF_INET)
     configure(exe, root, dict(port4=v4, port6=port(socket.AF_INET6),
                               channels=table, xmltv=guide, log_level=3), PROFILE)
-    hd = "/live/ch15050711224496814429.mpg"
-    sd = "/live/ch11051318413241297186.mpg"
+    first_path = "/live/primary-a.mpg"
+    renamed_path = "/live/primary-b.mpg"
+    alternate_path = "/live/alternate.mpg"
     path = "/tv?ch=306&b=20261226095200&e=20261226102800&d=3600"
     srv.replay_queries = []
     with socketserver.ThreadingTCPServer(("127.0.0.1", 0), ReplayProbe) as probe:
@@ -172,27 +173,29 @@ def replay_identity(exe, root, env, srv):
         def count():
             return json.loads(get("127.0.0.1", v4, "/health"))["catchup"]
 
-        def play(marker):
+        def play(marker, expected_path):
             probe.targets.clear()
             # A probe rejection and a gateway refusal both return 503. Check
             # the RTSP request itself to tell the two cases apart.
             get("127.0.0.1", v4, path, expect=503)
-            assert probe.targets and all(t.path == hd for t in probe.targets)
+            assert probe.targets and all(t.path == expected_path for t in probe.targets)
             params = parse_qs(probe.targets[0].query)
             assert params["test"] == [marker]
             assert "utcprogrambegin" in params and "utcprogramend" in params
 
         try:
-            srv.replies = {"306": reply(hd, "cached"), "6": reply(sd, "sd")}
+            srv.replies = {"306": reply(first_path, "cached"), "6": reply(alternate_path, "sd")}
             with gateway(exe, root, env):
                 wait_for(lambda: count() == 1)
-                srv.replies["306"] = reply(hd, "fresh")
-                play("fresh")
+                srv.replies["306"] = reply(first_path, "fresh")
+                play("fresh", first_path)
+                srv.replies["306"] = reply(renamed_path, "renamed")
+                play("renamed", renamed_path)
                 srv.replies["306"] = (200, b"")
-                play("cached")
+                play("cached", first_path)
                 assert "6" not in srv.replay_queries
                 probe.targets.clear()
-                for error in [(503, b"busy"), reply(sd, "wrong"), (200, b'{"playUrl":42}')]:
+                for error in [(503, b"busy"), (200, b'{"playUrl":42}')]:
                     srv.replies["306"] = error
                     get("127.0.0.1", v4, path, expect=503)
                     assert not probe.targets
@@ -204,7 +207,7 @@ def replay_identity(exe, root, env, srv):
                 wait_for(lambda: json.loads(get("127.0.0.1", v4, "/health"))["archive_status"]
                          in ("listed", "unmatched"))
                 assert count() == 0 and "6" not in srv.replay_queries
-            print("PASS: replay scan and playback keep HD identity, including empty responses")
+            print("PASS: replay uses the primary station only and accepts a changed media path")
         finally:
             probe.shutdown()
 
@@ -347,7 +350,7 @@ def main():
             print("PASS: EPG heartbeat preserves session on 503 and restores it on expiry")
         env["GW_TEST_AUTH_CHECK_SECONDS"] = "600"
         with tempfile.TemporaryDirectory(dir="/tmp") as replay_root:
-            replay_identity(exe, Path(replay_root), env, srv)
+            replay_primary(exe, Path(replay_root), env, srv)
         srv.shutdown()
 
 

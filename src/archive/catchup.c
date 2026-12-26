@@ -2,7 +2,6 @@
 #include "archive/auth.h"
 #include "archive/catchup.h"
 #include "epg/parser.h"
-#include "platform/platform.h"
 
 /* One bounded table.  The values are short-lived operator URLs, never written
  * to disk and never copied into a response. */
@@ -85,18 +84,14 @@ static void escaped(const char *s, char *out, size_t cap) {
   out[o] = 0;
 }
 
-static bool valid_replay(const Channel *ch, const char *url) {
+static bool valid_replay(const char *url) {
   if (strncmp(url, "rtsp://", 7) || strpbrk(url, " \r\n\t"))
     return false;
   const char *host = url + 7;
   const char *media = strchr(host, '/');
   if (!media || media == host || memchr(host, '?', (size_t)(media - host)))
     return false;
-  const char *expected = platform_replay_path(ch->no);
-  if (!expected)
-    return true;
-  size_t length = strcspn(media, "?");
-  return length == strlen(expected) && !strncmp(media, expected, length);
+  return true;
 }
 
 // Station alternates can be SD, HD or UHD versions of the same programme.
@@ -126,7 +121,7 @@ static int resolve_replay(const Channel *ch, const char *qstart,
     if (!*data || !strcmp(data, "[]") || !strcmp(data, "{}"))
       rc = 0;
     else if (after && (size_t)(after - v - 2) < sizeof tmp &&
-             valid_replay(ch, tmp)) {
+             valid_replay(tmp)) {
       strip_window(tmp, out, cap);
       rc = *out ? 1 : -3;
     }
