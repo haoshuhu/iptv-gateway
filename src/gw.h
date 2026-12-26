@@ -26,6 +26,7 @@
 #include <unistd.h>
 #include <zlib.h>
 #define MAX_ROWS 512
+#define DISPLAY_CAP 5
 #define URL_CAP 2048
 #define PATH_CAP 512
 // clang-format off
@@ -88,7 +89,7 @@ typedef struct {
 } Settings;
 typedef struct {
   char no[16], id[64], name[128], group[80], epgid[64], alias[128];
-  char alt[64], number[4];
+  char alt[64], number[DISPLAY_CAP];
   const char *live, *archive, *logo;
 } Channel;
 typedef struct {

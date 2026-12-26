@@ -32,7 +32,10 @@ void *scheduler(void *arg) {
   bool first = true;
   if (guide) {
     pthread_mutex_lock(&mu);
-    time_t saved = state.epg_at;
+    // A catalogue upgrade may add stations after today's scheduled refresh.
+    time_t saved = builtin_mode() && state.epg_channels != state.channels
+                       ? 0
+                       : state.epg_at;
     pthread_mutex_unlock(&mu);
     if (saved)
       due = next_epg(saved);

@@ -157,7 +157,7 @@
 
 **对照代码看这个细节。** 主程序把生效配置保存在全局 `cfg`，用 `state` 记录服务状态，当前频道目录由 `catalog` 指向。读取目录时先增加引用计数，使用完再释放。这样更新频道时，正在生成的列表仍能读完原来的目录。专网节目单、图片及字段名集中在平台模块。认证与回看另有各自的业务模块，平台变更时也需检查这两处。
 
-对应代码见 [src/common/common.c L1–6](../src/common/common.c#L1-L6) · [src/gw.h L63–103](../src/gw.h#L63-L103) · [src/platform/tianjin.c L6–23](../src/platform/tianjin.c#L6-L23) · [src/platform/stations.inc L1–119](../src/platform/stations.inc#L1-L119) · [catalog.c · catalog_acquire L63–70](../src/channel/catalog.c#L63-L70) · [catalog.c · catalog_release L82–90](../src/channel/catalog.c#L82-L90)。
+对应代码见 [src/common/common.c L1–6](../src/common/common.c#L1-L6) · [src/gw.h L63–103](../src/gw.h#L63-L103) · [src/platform/tianjin.c L6–23](../src/platform/tianjin.c#L6-L23) · [src/platform/stations.inc L1–134](../src/platform/stations.inc#L1-L134) · [catalog.c · catalog_acquire L63–70](../src/channel/catalog.c#L63-L70) · [catalog.c · catalog_release L82–90](../src/channel/catalog.c#L82-L90)。
 
 ### 三、网关和平台怎么说话？
 
@@ -527,7 +527,7 @@ JSESSIONID 像平台发给终端的临时通行证，不需要用户抄进配置
 
 用户只选择频道，没有指定过去的时间，网关按内置对照表找直播源。组播经 `rtp2httpd` 接收，网关按块把视频送到电视。视频源的组播收流方式与播放器入口的访问检查各有分工。当前程序首次启动仍会等待平台认证，播放入口的令牌与来源检查也继续生效。
 
-对应代码见 [tianjin.c · platform_catalog L174–217](../src/platform/tianjin.c#L174-L217) · [server.c · handle L69–164](../src/gateway/server.c#L69-L164) · [access.c · allowed L27–40](../src/auth/access.c#L27-L40)。
+对应代码见 [tianjin.c · platform_catalog L177–221](../src/platform/tianjin.c#L177-L221) · [server.c · handle L69–164](../src/gateway/server.c#L69-L164) · [access.c · allowed L27–40](../src/auth/access.c#L27-L40)。
 
 #### 4.3 遥控器按的是 001，程序怎么去找 301？
 
@@ -545,7 +545,7 @@ JSESSIONID 像平台发给终端的临时通行证，不需要用户抄进配置
 
 读取在线索引时，程序按平台号更新节目 ID、别名和图片。优先取 `type58`，依次尝试 `type0`、`type100`、`type2`、`type1`，本频道没有图片再查备选号。`new_channels` 是索引里尚未收录的条目数，不能把它直接当成可播频道数。在线索引不可用时保留编译进来的资料。
 
-对应代码见 [tianjin.c · picture L75–86](../src/platform/tianjin.c#L75-L86) · [tianjin.c · parse_index L88–172](../src/platform/tianjin.c#L88-L172) · [src/platform/stations.inc L1–2](../src/platform/stations.inc#L1-L2)。
+对应代码见 [tianjin.c · picture L78–89](../src/platform/tianjin.c#L78-L89) · [tianjin.c · parse_index L91–175](../src/platform/tianjin.c#L91-L175) · [src/platform/stations.inc L1–2](../src/platform/stations.inc#L1-L2)。
 
 #### 4.4 检查说收到视频了，为什么电视还是黑的？
 
@@ -593,7 +593,7 @@ http://127.0.0.1:31090/tv?ch=301
 3. 网关后台按频道收集回看能力。播放器点播时按节目时间请求可用目标。某频道列有回看，仍可能因为节目尚未结束、内容限制或上游异常而失败。
 4. 电视收到正确时段的节目，才算回看验证通过。只看 `catchup` 计数或检查视频包头，无法证明画面对应昨天的新闻。
 
-对应代码见 [playlist.c · playlist_get L3–55](../src/playlist/playlist.c#L3-L55) · [playlist.c · stream_url L75–116](../src/playlist/playlist.c#L75-L116) · [catchup.c · archive_available L268–280](../src/archive/catchup.c#L268-L280) · [catchup.c · operator_archive_status L392–409](../src/archive/catchup.c#L392-L409) · [unit.c · main L5–114](../tests/unit.c#L5-L114)。
+对应代码见 [playlist.c · playlist_get L3–55](../src/playlist/playlist.c#L3-L55) · [playlist.c · stream_url L75–116](../src/playlist/playlist.c#L75-L116) · [catchup.c · archive_available L268–280](../src/archive/catchup.c#L268-L280) · [catchup.c · operator_archive_status L392–409](../src/archive/catchup.c#L392-L409) · [unit.c · main L5–145](../tests/unit.c#L5-L145)。
 
 #### 4.7 为什么没有“频道来源”让用户选？
 
@@ -601,7 +601,7 @@ http://127.0.0.1:31090/tv?ch=301
 
 开机后，网关按平台号到天津联通官方平台更新节目信息和台标。直播、节目单和回看都沿用这套业务。你不用另外找个人订阅、下载 XMLTV 或另外部署服务给它供节目。播放器里看到的 M3U 和 XMLTV 是网关整理好交给电视的两张表。
 
-对应代码见 [tianjin.c · platform_catalog L174–217](../src/platform/tianjin.c#L174-L217) · [catalog.c · build_catalog L245–330](../src/channel/catalog.c#L245-L330) · [guide.c · guide_build L207–223](../src/epg/guide.c#L207-L223)。
+对应代码见 [tianjin.c · platform_catalog L177–221](../src/platform/tianjin.c#L177-L221) · [catalog.c · build_catalog L245–330](../src/channel/catalog.c#L245-L330) · [guide.c · guide_build L207–223](../src/epg/guide.c#L207-L223)。
 
 #### 4.8 想把天津卫视放到 801，改哪一项？
 
@@ -609,17 +609,21 @@ http://127.0.0.1:31090/tv?ch=301
 
 | 想怎么排                         | 这一行怎样写                            |
 | ---------------------------- | --------------------------------- |
-| 和机顶盒一样                       | `channel_numbers=builtin`         |
+| 内置号表（高清优先，4K 贴近本组边界）       | `channel_numbers=builtin`         |
 | 把平台号 301 的天津卫视高清从 001 改到 801 | `channel_numbers=301:801`         |
-| 让前两个频道互换位置                   | `channel_numbers=301:002,302:001` |
+| 把 301 和 302 的显示号互换              | `channel_numbers=301:002,302:001` |
 
-冒号左边填平台号，可以从播放地址的 `ch=301` 读出来。右边是想让电视显示的三位数字，从 `001` 到 `999`。多项之间用英文逗号，不加空格。只写 `301:002`，原来占 002 的台还在，两家就撞号了，`check` 会提醒你。未知平台号、一个台写两次也会被拒绝。
+默认列表有 133 台，按频道号升序输出。16 组同时提供高清和 4K 的频道，高清保留原来的位置，4K 贴近所在分组的边界：天津卫视4K 为 `000`，排在列表最前、天津卫视高清 `001` 之前；央视组以 CCTV-4K `076` 和紧跟其后的 CCTV-16 4K `077` 收尾，下一组广东卫视高清从 `101` 开始；卫视组的高清之后集中排列本组 4K，其中 4K直播频道为 `8100`，紧邻广东卫视4K `8101`；多彩文体4K 为 `631`，排在付费组最后。两个名称含“测试”的频道放在整张列表最后：功能测试1-高清为 `9984`，功能测试3-4K低为 `9986`。只提供单一版本的普通频道保留原号。
 
-改好后重启网关，让电视重新载入频道表。单独修改天津卫视的例子会把 `tvg-chno` 变成 `801`，`tvg-id` 仍为 `001`，播放地址里仍是 `ch=301`。所以昨晚的新闻还在原来的节目单上，视频也还是天津卫视。只按文件先后顺序排列、忽略 `tvg-chno` 的播放器可能仍显示原顺序。
+播放器用 `tvg-chno` 显示号码，用 `tvg-id` 查节目单。本次只调整显示号和内置表的排列；133 台原有的 `tvg-id` 全部保持不变，例如 4K直播频道仍用 `140`，多彩文体4K仍用 `605`，天津卫视4K仍用 `030`。新加入的高清频道使用独立标识，例如广东卫视高清用 `hd335`，原有广东卫视4K仍用 `101`。升级时如果旧节目单的频道数与当前目录不一致，网关会提前更新节目单，更新期间继续提供上次成功的文件。
+
+冒号左边填平台号，可以从播放地址的 `ch=301` 读出来。右边是想让电视显示的三位或四位数字，从 `000` 到 `9999`；四位数字不能以 `0` 开头。多项之间用英文逗号，不加空格。只写 `301:002`，原来占 002 的台还在，两家就撞号了，`check` 会提醒你。未知平台号、一个台写两次也会被拒绝。
+
+改好后重启网关，让电视重新载入频道表。单独修改天津卫视的例子会把 `tvg-chno` 变成 `801`，`tvg-id` 仍为 `001`，播放地址里仍是 `ch=301`。所以昨晚的新闻还在原来的节目单上，视频也还是天津卫视。内置表已按默认频道号排好顺序；自定义号只替换显示号，不会按自定义号自动重排列表，忽略 `tvg-chno` 的播放器可能仍按文件顺序显示。
 
 频道来源固定为天津联通官方平台。`channel_numbers` 只替换播放器的显示号，不改变平台频道编号、组播地址、节目单关联和回看身份。修改前保留配置副本，重启后重新加载播放列表。
 
-对应代码见 [tianjin.c · configure_numbers L34–63](../src/platform/tianjin.c#L34-L63) · [playlist.c · playlist_get L3–55](../src/playlist/playlist.c#L3-L55) · [config.c · parse L122–234](../src/config/config.c#L122-L234) · [migrate.py · migrate_profile L18–37](../tools/migrate.py#L18-L37) · [migrate.py · upgrade L40–107](../tools/migrate.py#L40-L107)。
+对应代码见 [tianjin.c · configure_numbers L36–66](../src/platform/tianjin.c#L36-L66) · [playlist.c · playlist_get L3–55](../src/playlist/playlist.c#L3-L55) · [config.c · parse L122–234](../src/config/config.c#L122-L234) · [migrate.py · migrate_profile L18–37](../tools/migrate.py#L18-L37) · [migrate.py · upgrade L40–107](../tools/migrate.py#L40-L107)。
 
 ### 五、电视里那张节目单，是谁每天排好的？
 
@@ -656,7 +660,7 @@ IPv4 和 IPv6 分开保存，避免把附有令牌的外网台标链接交给内
 
 目录索引最多读 1 MiB，单个日期响应最多读 768 KiB。解析器先找对应字段，再解码字符串、处理转义，写 XML 时把特殊字符转义。例如标题里的 `&` 在 XML 文件中写作 `&amp;`，播放器读回后仍显示 `&`。程序对节目数量和结束标记做基本检查，不能据此保证全天都没有缺档。
 
-对应代码见 [timer.c · request_refresh L3–7](../src/scheduler/timer.c#L3-L7) · [timer.c · next_epg L13–25](../src/scheduler/timer.c#L13-L25) · [timer.c · scheduler L28–84](../src/scheduler/timer.c#L28-L84) · [parser.h · json_decode L32–141](../src/epg/parser.h#L32-L141) · [parser.h · xml_escape L199–222](../src/epg/parser.h#L199-L222)。
+对应代码见 [timer.c · request_refresh L3–7](../src/scheduler/timer.c#L3-L7) · [timer.c · next_epg L13–25](../src/scheduler/timer.c#L13-L25) · [timer.c · scheduler L28–87](../src/scheduler/timer.c#L28-L87) · [parser.h · json_decode L32–141](../src/epg/parser.h#L32-L141) · [parser.h · xml_escape L199–222](../src/epg/parser.h#L199-L222)。
 
 #### 家里有台标，一出门怎么只剩下台名了？
 
@@ -666,14 +670,14 @@ IPv4 和 IPv6 分开保存，避免把附有令牌的外网台标链接交给内
 
 | 选择         | 一张图怎样到达屏幕                     | 成本与限制                          |
 | ---------- | ----------------------------- | ------------------------------ |
-| `cache`，默认 | 第一次由网关下载。其他电视再要同一张图就从内存取      | 内外混用首选。按地址共享，最多 116 项，还受字节预算限制 |
+| `cache`，默认 | 第一次由网关下载。其他电视再要同一张图就从内存取      | 内外混用首选。按地址共享，最多 133 项，还受字节预算限制 |
 | `direct`   | 网关把原图片链接放进 M3U 和 XMLTV，由电视自己取 | 不存图。每台设备都要能到达专网，设置外部地址后禁止使用    |
 
-同一张图被两个频道共用时，用户看到两个台标，内存只保存一份。实测列表 118 路、去重后 116 张，图片本体共 1,482,293 字节，约 1.41 MiB。`logo_ready` 表示可以提供台标的频道数，`image_count` 是缓存中的图片数。直连时缓存为零可以是正常现象。
+同一张图被两个频道共用时，用户看到两个台标，内存只保存一份。v1.2.4 实测列表 118 路、去重后 116 张，图片本体共 1,482,293 字节，约 1.41 MiB。`logo_ready` 表示可以提供台标的频道数，`image_count` 是缓存中的图片数。直连时缓存为零可以是正常现象。
 
-缓存优先淘汰最近最少用的图。只有一个下载任务处理缓存未命中，图片刷新失败时优先保留旧图，等 `logo_retry` 后再尝试。下载单图上限 128 KiB。回复播放器时还有临时副本，所以 `logo_max_bytes` 不代表整个进程的上限。若预算小于一张图，该图可能无法进入缓存。
+缓存优先淘汰最近最少用的图。只有一个下载任务处理缓存未命中，图片刷新失败时优先保留旧图，等 `logo_retry` 后再尝试。下载单图上限 160 KiB，能够容纳功能测试1高清的 159,348 字节 PNG。回复播放器时还有临时副本，所以 `logo_max_bytes` 不代表整个进程的上限。若预算小于一张图，该图可能无法进入缓存。
 
-对应代码见 [logo.c · logo_address L29–37](../src/logo/logo.c#L29-L37) · [logo.c · logo_stats L59–77](../src/logo/logo.c#L59-L77) · [logo.c · serve_cached L80–99](../src/logo/logo.c#L80-L99) · [logo.c · load_image L100–144](../src/logo/logo.c#L100-L144) · [logo.c · logo_get L145–164](../src/logo/logo.c#L145-L164)。
+对应代码见 [logo.c · logo_address L29–37](../src/logo/logo.c#L29-L37) · [logo.c · logo_stats L59–77](../src/logo/logo.c#L59-L77) · [logo.c · serve_cached L80–99](../src/logo/logo.c#L80-L99) · [logo.c · load_image L100–145](../src/logo/logo.c#L100-L145) · [logo.c · logo_get L146–165](../src/logo/logo.c#L146-L165)。
 
 ### 六、哪些是我们做的，哪些用了现成的软件？
 
@@ -992,7 +996,7 @@ lan=192.168.18.0/24
 
 | 参数与模板行 | 怎么选，影响什么 |
 |---|---|
-| [`channel_numbers` L41–43](../config/defaults.conf#L41-L43) | **遥控器显示号**  builtin 使用手抄机顶盒号表。天津卫视高清从 001 改到 801 可写 301:801。互换前两台写 301:002,302:001。冒号左边是平台号，右边是三位显示号。只改 tvg-chno，不改节目单和视频来源。 默认 `builtin`。配置最多 1023 字节，118 台的显示号表占 472 字节。播放器需支持 tvg-chno。 [tianjin.c L34–63](../src/platform/tianjin.c#L34-L63) |
+| [`channel_numbers` L41–43](../config/defaults.conf#L41-L43) | **遥控器显示号**  builtin 使用内置号表，按频道号升序输出。天津卫视4K为 000，CCTV-16 4K为 077，4K直播频道为 8100（紧邻广东卫视4K 8101），多彩文体4K为 631。两个测试频道为 9984、9986，排在最后。自定义写 658:9001 或 301:000 或 301:002,302:001。左边是平台号，右边是三位或四位显示号，从 000 到 9999。只改 tvg-chno，tvg-id、节目单和播放地址保持原样。 默认 `builtin`。配置最多 1023 字节，133 台的显示号表占 665 字节。播放器需支持 tvg-chno。 [tianjin.c L36–66](../src/platform/tianjin.c#L36-L66) |
 | [`runtime` L45–47](../config/defaults.conf#L45-L47) | **运行目录**  auto 让程序自动建目录。电脑放在当前配置目录下的 run，OpenWrt 放在 /tmp/iptv-gateway。指定位置可用 /tmp/iptv-test，勿用空格，多个实例要分开。 默认 `auto`。路由器只允许 /tmp 下一级独立内存目录，重启清空。刷新节目单时新旧文件短暂共存。 [config.c L346–442](../src/config/config.c#L346-L442) |
 
 ##### 并发与缓冲
@@ -1012,7 +1016,7 @@ lan=192.168.18.0/24
 | 参数与模板行 | 怎么选，影响什么 |
 |---|---|
 | [`timeout` L92–94](../config/defaults.conf#L92-L94) | **网络读写超时秒数**  例如 12。线路慢时可适当延长。 范围 1 至 180。 默认 `12`。不增加单次缓冲，延长慢连接持有内存的时间。 [transport.c L40–164](../src/stream/transport.c#L40-L164) |
-| [`refresh` L96–98](../config/defaults.conf#L96-L98) | **频道刷新间隔秒数**  例如 21600 等于 6 小时，无人观看也会刷新。 范围 1 至 604800。 默认 `21600`。刷新时新旧目录短暂共存，索引下载最多 1 MiB，缩短间隔增加网络和 CPU 开销。 [timer.c L28–84](../src/scheduler/timer.c#L28-L84) |
+| [`refresh` L96–98](../config/defaults.conf#L96-L98) | **频道刷新间隔秒数**  例如 21600 等于 6 小时，无人观看也会刷新。 范围 1 至 604800。 默认 `21600`。刷新时新旧目录短暂共存，索引下载最多 1 MiB，缩短间隔增加网络和 CPU 开销。 [timer.c L28–87](../src/scheduler/timer.c#L28-L87) |
 | [`net_retry` L100–102](../config/defaults.conf#L100-L102) | **网络失败重试秒数**  例如 60，失败后等一分钟再试。鉴权时遇到网络故障也用这个间隔。 范围 1 至 86400。 默认 `60`。不额外分配常驻缓存。 [timer.c L8–12](../src/scheduler/timer.c#L8-L12) |
 | [`operator_retry` L104–106](../config/defaults.conf#L104-L106) | **挑战鉴权被拒后的重试秒数**  例如 900，运营商明确拒绝后等 15 分钟，不要频繁尝试登录。 范围 1 至 86400。 默认 `900`。失败重试只保留状态，不保存额外请求内容。 [auth.c L1031–1113](../src/archive/auth.c#L1031-L1113) |
 
@@ -1021,9 +1025,9 @@ lan=192.168.18.0/24
 | 参数与模板行 | 怎么选，影响什么 |
 |---|---|
 | [`logo_mode` L108–110](../config/defaults.conf#L108-L110) | **台标显示方式**  只选一种。家里和外面都看，保留 cache，网关按需把图片放在内存里。仅在家看且所有播放器都能直接访问专网图片，才选 direct，同时留空 public_base4 和 public_base6。 默认 `cache`。cache 的图片总量受下一项限制。direct 不缓存图片。两种方式都不把图片写入闪存。 [logo.c L29–37](../src/logo/logo.c#L29-L37) |
-| [`logo_max_bytes` L112–117](../config/defaults.conf#L112-L117) | **台标缓存上限字节数**  cache 模式保存的图片合计不超过此值，超出按最久未用淘汰。 范围 65536 至 33554432。 桌面 `2097152`，路由器 `524288` / `2097152` / `2097152`。本次 118 个频道共用 116 张图，约 1.41 MiB。64 MiB 档建议 524288 字节，放不下的图按需重新获取。 [logo.c L100–144](../src/logo/logo.c#L100-L144) |
-| [`logo_ttl` L119–121](../config/defaults.conf#L119-L121) | **台标有效期秒数**  例如 86400 为一天。到期后下次使用才重新获取，direct 忽略。 范围 60 至 604800。 默认 `86400`。不额外预分配图片，更新时临时保留旧图，单次下载最多另占 128 KiB。 [logo.c L100–144](../src/logo/logo.c#L100-L144) |
-| [`logo_retry` L123–125](../config/defaults.conf#L123-L125) | **台标失败重试间隔秒数**  例如 300 等于 5 分钟，间隔内优先用上次成功的图片。 范围 1 至 86400。 默认 `300`。失败计时随缓存条目保存。 [logo.c L100–144](../src/logo/logo.c#L100-L144) |
+| [`logo_max_bytes` L112–117](../config/defaults.conf#L112-L117) | **台标缓存上限字节数**  cache 模式保存的图片合计不超过此值，超出按最久未用淘汰。 范围 65536 至 33554432。 桌面 `2097152`，路由器 `524288` / `2097152` / `2097152`。内置台标去重后有 127 张，在线目录可能为每台提供不同图片。最多 133 个缓存槽位，图片总量受字节上限约束。64 MiB 档建议 524288 字节，放不下的图按需重新获取。 [logo.c L100–145](../src/logo/logo.c#L100-L145) |
+| [`logo_ttl` L119–121](../config/defaults.conf#L119-L121) | **台标有效期秒数**  例如 86400 为一天。到期后下次使用才重新获取，direct 忽略。 范围 60 至 604800。 默认 `86400`。不额外预分配图片，更新时临时保留旧图，单次下载最多另占 160 KiB。 [logo.c L100–145](../src/logo/logo.c#L100-L145) |
+| [`logo_retry` L123–125](../config/defaults.conf#L123-L125) | **台标失败重试间隔秒数**  例如 300 等于 5 分钟，间隔内优先用上次成功的图片。 范围 1 至 86400。 默认 `300`。失败计时随缓存条目保存。 [logo.c L100–145](../src/logo/logo.c#L100-L145) |
 
 ##### 节目表
 
@@ -1031,7 +1035,7 @@ lan=192.168.18.0/24
 |---|---|
 | [`epg_hour` L127–129](../config/defaults.conf#L127-L129) | **节目单更新时间的小时**  例如 4，配合下一项表示凌晨四点半。 范围 0 至 23。 默认 `4`。更新时 gzip 新旧文件短暂共存，建议避开观看高峰。压缩响应按 IPv4、IPv6 各缓存一份，桌面版每份最多 2 MiB，128/256 MiB 路由器每份最多 1 MiB，64 MiB 档不缓存。更新时正在发送的旧副本可短暂保留。 [timer.c L13–25](../src/scheduler/timer.c#L13-L25) |
 | [`epg_minute` L131–133](../config/defaults.conf#L131-L133) | **节目单更新时间的分钟**  例如 30，与上一项一起使用。 范围 0 至 59。 默认 `30`。时间本身无额外内存开销。 [timer.c L13–25](../src/scheduler/timer.c#L13-L25) |
-| [`epg_retry` L135–137](../config/defaults.conf#L135-L137) | **节目单失败重试秒数**  例如 600 表示等 10 分钟。 范围 1 至 86400。 默认 `600`。间隔过短增加网络和 CPU 开销。 [timer.c L28–84](../src/scheduler/timer.c#L28-L84) |
+| [`epg_retry` L135–137](../config/defaults.conf#L135-L137) | **节目单失败重试秒数**  例如 600 表示等 10 分钟。 范围 1 至 86400。 默认 `600`。间隔过短增加网络和 CPU 开销。 [timer.c L28–87](../src/scheduler/timer.c#L28-L87) |
 | [`epg_deadline` L139–141](../config/defaults.conf#L139-L141) | **单次节目单更新期限秒数**  例如 900 表示 15 分钟，超期保留原节目单。 范围 1 至 7200。 默认 `900`。限制更新工作区占用时长。 [guide.c L115–173](../src/epg/guide.c#L115-L173) |
 | [`epg_days_back` L143–145](../config/defaults.conf#L143-L145) | **过去几天的节目单**  例如 7，可浏览过去七天的节目。减少天数会缩短可选回看范围，各档推荐 7 天。 范围 0 至 30。 默认 `7`。每减少一天约省 50 KiB 压缩缓存。未来 1/2/3 天时，7 天约 480/524/564 KiB，3 天约 284/324/368 KiB，1 天约 180/224/264 KiB。 [guide.c L115–173](../src/epg/guide.c#L115-L173) |
 | [`epg_days_ahead` L147–152](../config/defaults.conf#L147-L152) | **提前几天预告**  例如 1 可查看明天节目。小路由器优先缩短预告。 范围 0 至 30。 桌面 `3`，路由器 `1` / `2` / `3`。历史 7 天时，预告从 3 天换到 1 天约省 84 KiB，减少两天的抓取量。 [guide.c L115–173](../src/epg/guide.c#L115-L173) |
@@ -1139,7 +1143,7 @@ Linux 上，网关先按原规则检查请求地址、HTTP 响应和首个 188 �
 | 鉴权、回看目录和录制 | 登录线程等待定时唤醒，回看目录逐台查询。保留网络失败 60 秒、平台拒绝 900 秒的重试间隔。录制任务分批启动，先减每个任务的分片数，避免同时向平台索取过多回看地址。 |
 | 取节目单时切台失败 | `aux_clients` 只抬高总连接上限，节目单和台标也可能占满全部连接。降低它不能单独限制压缩任务。现有并发限制按路数和频道名判断，不会依据 CPU 占用自动降载。 |
 
-对应代码见 [timer.c · scheduler L28–84](../src/scheduler/timer.c#L28-L84) · [guide.c · from_days L115–173](../src/epg/guide.c#L115-L173) · [logo.c · logo_get L145–164](../src/logo/logo.c#L145-L164) · [auth.c · auth_worker L1031–1113](../src/archive/auth.c#L1031-L1113) · [catchup.c · archive_worker L198–248](../src/archive/catchup.c#L198-L248) · [server.c · serve L282–408](../src/gateway/server.c#L282-L408)。
+对应代码见 [timer.c · scheduler L28–87](../src/scheduler/timer.c#L28-L87) · [guide.c · from_days L115–173](../src/epg/guide.c#L115-L173) · [logo.c · logo_get L146–165](../src/logo/logo.c#L146-L165) · [auth.c · auth_worker L1031–1113](../src/archive/auth.c#L1031-L1113) · [catchup.c · archive_worker L198–248](../src/archive/catchup.c#L198-L248) · [server.c · serve L282–408](../src/gateway/server.c#L282-L408)。
 
 **下一步优先测什么？** 先在真机同时播放 4K、打开节目单并切台，记录每秒吞吐、CPU 空闲、软中断和切台时间。若多份节目单同时压缩造成卡顿，优先单独限制并行压缩数，给播放留连接。64 MiB 档仍建议错开客户端更新。回看目录、频道号和播放列表也有重复查表，但 118 个频道的规模下应先测量再引入索引。
 

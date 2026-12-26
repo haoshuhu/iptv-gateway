@@ -100,7 +100,8 @@ static bool serve_cached(int fd, const char *key, bool allow_stale) {
 static void load_image(const Channel *ch, const char *url) {
   unsigned char *buf = NULL;
   size_t size = 0;
-  int code = fetch_bytes(url, &buf, 128 * 1024, &size);
+  // The official 984 PNG is 159,348 bytes. Keep a bounded single download.
+  int code = fetch_bytes(url, &buf, 160 * 1024, &size);
   bool valid = code == 200 && image_type(buf, size);
   pthread_mutex_lock(&lock);
   Image *im = find_image(ch->logo);

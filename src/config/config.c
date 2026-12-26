@@ -364,7 +364,7 @@ int configure(const char *dir) {
     return -1;
   if (configure_numbers()) {
     fprintf(stderr,
-            "channel_numbers 无效，请检查平台号、三位显示号及重复项。\n");
+            "channel_numbers 无效，请检查平台号、三位或四位显示号及重复项。\n");
     return -1;
   }
   if (strcmp(cfg.logo_mode, "cache") && strcmp(cfg.logo_mode, "direct")) {

@@ -7,6 +7,8 @@
 static const Station stations[] = {
 #include "stations.inc"
 };
+_Static_assert(sizeof stations / sizeof stations[0] <= PLATFORM_IMAGES,
+               "Allow a logo slot per station");
 const PlatformConfig platform = {
     .index =
         ORIGIN "/pub/dataSource/ChannelPlatform/1100000142/index.js?v=11813",
@@ -30,7 +32,7 @@ bool builtin_mode(void) {
 }
 
 // Immutable after configure(). Keep the XMLTV id stable even across restarts.
-static char numbers[sizeof stations / sizeof stations[0]][4];
+static char numbers[sizeof stations / sizeof stations[0]][DISPLAY_CAP];
 int configure_numbers(void) {
   char spec[sizeof cfg.channel_numbers];
   strcpy(spec, cfg.channel_numbers);
@@ -39,8 +41,9 @@ int configure_numbers(void) {
     char *cursor = spec, *item;
     while ((item = strsep(&cursor, ","))) {
       char *no = strsep(&item, ":");
-      if (!item || strlen(item) != 3 || strspn(item, "0123456789") != 3 ||
-          !strcmp(item, "000"))
+      size_t len = item ? strlen(item) : 0;
+      if ((len != 3 && len != 4) || strspn(item, "0123456789") != len ||
+          (len == 4 && item[0] == '0'))
         return -1;
       size_t i = 0;
       while (i < platform.count && strcmp(no, stations[i].no))
@@ -183,7 +186,8 @@ int platform_catalog(Catalog *dest, const Catalog *feed, bool online) {
   if (fmt(ch->field, sizeof ch->field, "%s", s->key) < 0)                      \
   return -1
     COPY(no, no);
-    COPY(id, display);
+    if (fmt(ch->id, sizeof ch->id, "%s", s->id ? s->id : s->display) < 0)
+      return -1;
     strcpy(ch->number, numbers[i]);
     COPY(name, name);
     COPY(group, group);
