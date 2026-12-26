@@ -23,13 +23,6 @@ const PlatformConfig platform = {
     .types = {"type58", "type0", "type100", "type2", "type1"},
     .stations = stations,
     .count = sizeof stations / sizeof stations[0]};
-// Verified media paths, independent of the RTSP server address and session.
-const char *platform_replay_path(const char *no) {
-  if (!strcmp(no, "306"))
-    return "/live/ch15050711224496814429.mpg";
-  return NULL;
-}
-
 bool builtin_mode(void) {
 #ifdef GW_TEST_FEED
   return !strcmp(cfg.catalogue, "tianjin");

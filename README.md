@@ -253,7 +253,7 @@ git submodule status
 | `tools/router-test.sh`      | 在限额容器中执行路由器播放和内存测试           |
 | `tools/verify.py`           | 核对真实或本地实例的双栈节目单、台标、直播与回看     |
 | `tests/acceptance.py`       | 检查验收工具的时间筛选和进程内存统计           |
-| `tests/auth_protocol.py`    | 模拟会话建立、更新和高清回看取址，核对媒体请求路径 |
+| `tests/auth_protocol.py`    | 模拟会话建立、更新和回看主号取址，核对不向备选号取址 |
 | `tests/forward.py`          | 验证 HTTPS 代理与双栈网关入口的连接        |
 | `tests/integration.py`      | 离线验证网关的配置、频道、媒体和双栈接口         |
 | `tests/media-timeout.patch` | 给媒体测试使用的超时时间补丁               |

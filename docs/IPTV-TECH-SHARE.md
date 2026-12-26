@@ -455,7 +455,7 @@ JSESSIONID 像平台发给终端的临时通行证，不需要用户抄进配置
 
 **多路录制时怎么办？** 两个请求拿同一张通行证出发。第一个发现过期，通知后台换证。第二个即使晚到，也只能报告出发时那张证失效，不能作废刚换到的新证。遇到过期的请求本身可能返回 503，登录恢复后需要重试。如果正在整理回看目录，换证成功后会尽快重扫一次，连续遭拒再按 `operator_retry` 等待。
 
-对应代码见 [auth.c · epg_heartbeat L1016–1029](../src/archive/auth.c#L1016-L1029) · [auth.c · auth_wait L932–948](../src/archive/auth.c#L932-L948) · [auth.c · auth_invalidate L1201–1224](../src/archive/auth.c#L1201-L1224) · [auth.c · tvod_check L677–721](../src/archive/auth.c#L677-L721) · [catchup.c · archive_worker L203–253](../src/archive/catchup.c#L203-L253)。
+对应代码见 [auth.c · epg_heartbeat L1016–1029](../src/archive/auth.c#L1016-L1029) · [auth.c · auth_wait L932–948](../src/archive/auth.c#L932-L948) · [auth.c · auth_invalidate L1201–1224](../src/archive/auth.c#L1201-L1224) · [auth.c · tvod_check L677–721](../src/archive/auth.c#L677-L721) · [catchup.c · archive_worker L198–248](../src/archive/catchup.c#L198-L248)。
 
 对应代码见 [auth.c · auth_worker L1031–1113](../src/archive/auth.c#L1031-L1113) · [auth.c · auth_start L1115–1144](../src/archive/auth.c#L1115-L1144) · [auth.c · auth_health L1251–1260](../src/archive/auth.c#L1251-L1260) · [server.c · wait_for_auth L264–282](../src/gateway/server.c#L264-L282)。
 
@@ -493,13 +493,13 @@ JSESSIONID 像平台发给终端的临时通行证，不需要用户抄进配置
 
 网关向平台申请回看地址时使用 `stb_ua`，rtp2httpd 接收视频时也把它用作 RTSP 请求的 User-Agent。直播组播请求没有型号、账号或 UA 字段。
 
-**为什么同一个台的回看有时会变糊？** 以天津体育高清为例，电视上显示 006，平台主号是 306。实测 306 的回看画面为 1920×1080，备选号 6 为 720×576。两路可以播同一档节目，也可以用同一个台标。网关在后台查回看目录和点播时都只查主号。对 306 还会核对平台返回的媒体路径，防止平台直接把另一条流交给网关。路径校验无法判断视频实际分辨率。
+**为什么同一个台的回看有时会变糊？** 以天津体育高清为例，电视上显示 006，平台主号是 306。实测 306 的回看画面为 1920×1080，备选号 6 为 720×576。两路可以播同一档节目，也可以用同一个台标。网关在后台查回看目录和点播时都只查主号，不再尝试备选号，因此不会把 6 的标清回看当作 306 的回看。网关只检查回看地址是否为有效的 RTSP 地址，不把媒体路径当作固定身份，也无法仅凭地址判断视频实际分辨率。
 
 后台默认每六小时查一次昨天 20 点到 23 点的回看，换证后也会重查。点播时按本次节目起止时间重新取址。只有平台返回 HTTP 200 且内容为空、`[]` 或 `{}` 时，网关才尝试复用本次登录期间同一主号的内存地址，换上本次节目时间。缓存中的令牌可能已经过期。网络失败、会话变化、错误地址或无可用缓存时返回 503。若只有备选号有回看，列表可能只保留直播。
 
-排查时临时设 `log_level=3`，看 `replay` 事件的频道、起止时间、取址结果 `fresh` 和来源 `source`。来源 `primary` 表示本次取址，`archive` 表示复用缓存，`none` 表示拒绝。结果 1 表示取到地址，0 表示空结果，-1 表示请求失败，-2 表示会话不可用，-3 表示响应或媒体路径校验失败。事件只记录这些字段。排查后恢复原日志级别。
+排查时临时设 `log_level=3`，看 `replay` 事件的频道、起止时间、取址结果 `fresh` 和来源 `source`。来源 `primary` 表示本次取址，`archive` 表示复用缓存，`none` 表示拒绝。结果 1 表示取到地址，0 表示空结果，-1 表示请求失败，-2 表示会话不可用，-3 表示响应或地址格式校验失败。事件只记录这些字段。排查后恢复原日志级别。
 
-对应代码见 [tianjin.c · platform_replay_path L27–31](../src/platform/tianjin.c#L27-L31) · [catchup.c · valid_replay L88–100](../src/archive/catchup.c#L88-L100) · [catchup.c · resolve_replay L104–137](../src/archive/catchup.c#L104-L137) · [catchup.c · collect L139–201](../src/archive/catchup.c#L139-L201) · [catchup.c · find_url L322–333](../src/archive/catchup.c#L322-L333) · [catchup.c · archive_stream_url L348–395](../src/archive/catchup.c#L348-L395) · [auth_protocol.py · replay_identity L152–209](../tests/auth_protocol.py#L152-L209)。
+对应代码见 [catchup.c · valid_replay L87–95](../src/archive/catchup.c#L87-L95) · [catchup.c · resolve_replay L99–132](../src/archive/catchup.c#L99-L132) · [catchup.c · collect L134–196](../src/archive/catchup.c#L134-L196) · [catchup.c · find_url L317–328](../src/archive/catchup.c#L317-L328) · [catchup.c · archive_stream_url L343–390](../src/archive/catchup.c#L343-L390) · [auth_protocol.py · replay_primary L152–212](../tests/auth_protocol.py#L152-L212)。
 
 ##### easip 和 networkid 是谁先发的？
 
@@ -527,7 +527,7 @@ JSESSIONID 像平台发给终端的临时通行证，不需要用户抄进配置
 
 用户只选择频道，没有指定过去的时间，网关按内置对照表找直播源。组播经 `rtp2httpd` 接收，网关按块把视频送到电视。视频源的组播收流方式与播放器入口的访问检查各有分工。当前程序首次启动仍会等待平台认证，播放入口的令牌与来源检查也继续生效。
 
-对应代码见 [tianjin.c · platform_catalog L184–228](../src/platform/tianjin.c#L184-L228) · [server.c · handle L69–166](../src/gateway/server.c#L69-L166) · [access.c · allowed L27–40](../src/auth/access.c#L27-L40)。
+对应代码见 [tianjin.c · platform_catalog L177–221](../src/platform/tianjin.c#L177-L221) · [server.c · handle L69–166](../src/gateway/server.c#L69-L166) · [access.c · allowed L27–40](../src/auth/access.c#L27-L40)。
 
 #### 4.3 遥控器按的是 001，程序怎么去找 301？
 
@@ -545,7 +545,7 @@ JSESSIONID 像平台发给终端的临时通行证，不需要用户抄进配置
 
 读取在线索引时，程序按平台号更新节目 ID、别名和图片。优先取 `type58`，依次尝试 `type0`、`type100`、`type2`、`type1`，本频道没有图片再查备选号。`new_channels` 是索引里尚未收录的条目数，不能把它直接当成可播频道数。在线索引不可用时保留编译进来的资料。
 
-对应代码见 [tianjin.c · picture L85–96](../src/platform/tianjin.c#L85-L96) · [tianjin.c · parse_index L98–182](../src/platform/tianjin.c#L98-L182) · [src/platform/stations.inc L1–2](../src/platform/stations.inc#L1-L2)。
+对应代码见 [tianjin.c · picture L78–89](../src/platform/tianjin.c#L78-L89) · [tianjin.c · parse_index L91–175](../src/platform/tianjin.c#L91-L175) · [src/platform/stations.inc L1–2](../src/platform/stations.inc#L1-L2)。
 
 #### 4.4 检查说收到视频了，为什么电视还是黑的？
 
@@ -593,7 +593,7 @@ http://127.0.0.1:31090/tv?ch=301
 3. 网关后台按频道收集回看能力。播放器点播时按节目时间请求可用目标。某频道列有回看，仍可能因为节目尚未结束、内容限制或上游异常而失败。
 4. 电视收到正确时段的节目，才算回看验证通过。只看 `catchup` 计数或检查视频包头，无法证明画面对应昨天的新闻。
 
-对应代码见 [playlist.c · playlist_get L3–55](../src/playlist/playlist.c#L3-L55) · [playlist.c · stream_url L75–116](../src/playlist/playlist.c#L75-L116) · [catchup.c · archive_available L273–285](../src/archive/catchup.c#L273-L285) · [catchup.c · operator_archive_status L397–414](../src/archive/catchup.c#L397-L414) · [unit.c · main L5–124](../tests/unit.c#L5-L124)。
+对应代码见 [playlist.c · playlist_get L3–55](../src/playlist/playlist.c#L3-L55) · [playlist.c · stream_url L75–116](../src/playlist/playlist.c#L75-L116) · [catchup.c · archive_available L268–280](../src/archive/catchup.c#L268-L280) · [catchup.c · operator_archive_status L392–409](../src/archive/catchup.c#L392-L409) · [unit.c · main L5–124](../tests/unit.c#L5-L124)。
 
 #### 4.7 为什么没有“频道来源”让用户选？
 
@@ -601,7 +601,7 @@ http://127.0.0.1:31090/tv?ch=301
 
 开机后，网关按平台号到天津联通官方平台更新节目信息和台标。直播、节目单和回看都沿用这套业务。你不用另外找个人订阅、下载 XMLTV 或另外部署服务给它供节目。播放器里看到的 M3U 和 XMLTV 是网关整理好交给电视的两张表。
 
-对应代码见 [tianjin.c · platform_catalog L184–228](../src/platform/tianjin.c#L184-L228) · [catalog.c · build_catalog L245–330](../src/channel/catalog.c#L245-L330) · [guide.c · guide_build L207–223](../src/epg/guide.c#L207-L223)。
+对应代码见 [tianjin.c · platform_catalog L177–221](../src/platform/tianjin.c#L177-L221) · [catalog.c · build_catalog L245–330](../src/channel/catalog.c#L245-L330) · [guide.c · guide_build L207–223](../src/epg/guide.c#L207-L223)。
 
 #### 4.8 想把天津卫视放到 801，改哪一项？
 
@@ -623,7 +623,7 @@ http://127.0.0.1:31090/tv?ch=301
 
 频道来源固定为天津联通官方平台。`channel_numbers` 只替换播放器的显示号，不改变平台频道编号、组播地址、节目单关联和回看身份。修改前保留配置副本，重启后重新加载播放列表。
 
-对应代码见 [timer.c · scheduler L28–87](../src/scheduler/timer.c#L28-L87) · [tianjin.c · configure_numbers L43–73](../src/platform/tianjin.c#L43-L73) · [playlist.c · playlist_get L3–55](../src/playlist/playlist.c#L3-L55) · [config.c · parse L122–234](../src/config/config.c#L122-L234) · [migrate.py · migrate_profile L18–37](../tools/migrate.py#L18-L37) · [migrate.py · upgrade L40–107](../tools/migrate.py#L40-L107)。
+对应代码见 [timer.c · scheduler L28–87](../src/scheduler/timer.c#L28-L87) · [tianjin.c · configure_numbers L36–66](../src/platform/tianjin.c#L36-L66) · [playlist.c · playlist_get L3–55](../src/playlist/playlist.c#L3-L55) · [config.c · parse L122–234](../src/config/config.c#L122-L234) · [migrate.py · migrate_profile L18–37](../tools/migrate.py#L18-L37) · [migrate.py · upgrade L40–107](../tools/migrate.py#L40-L107)。
 
 ### 五、电视里那张节目单，是谁每天排好的？
 
@@ -1001,7 +1001,7 @@ lan=192.168.18.0/24
 
 | 参数与模板行 | 怎么选，影响什么 |
 |---|---|
-| [`channel_numbers` L41–43](../config/defaults.conf#L41-L43) | **遥控器显示号**  builtin 优先显示高清。广东卫视高清为 101，4K 为 8101。天津卫视高清保留 001，4K 从 030 改为 8030。自定义写 658:9001 或 301:002,302:001。左边是平台号，右边是三位或四位显示号。只改 tvg-chno，节目单和播放地址保持原样。 默认 `builtin`。配置最多 1023 字节，133 台的显示号表占 665 字节。播放器需支持 tvg-chno。 [tianjin.c L43–73](../src/platform/tianjin.c#L43-L73) |
+| [`channel_numbers` L41–43](../config/defaults.conf#L41-L43) | **遥控器显示号**  builtin 优先显示高清。广东卫视高清为 101，4K 为 8101。天津卫视高清保留 001，4K 从 030 改为 8030。自定义写 658:9001 或 301:002,302:001。左边是平台号，右边是三位或四位显示号。只改 tvg-chno，节目单和播放地址保持原样。 默认 `builtin`。配置最多 1023 字节，133 台的显示号表占 665 字节。播放器需支持 tvg-chno。 [tianjin.c L36–66](../src/platform/tianjin.c#L36-L66) |
 | [`runtime` L45–47](../config/defaults.conf#L45-L47) | **运行目录**  auto 让程序自动建目录。电脑放在当前配置目录下的 run，OpenWrt 放在 /tmp/iptv-gateway。指定位置可用 /tmp/iptv-test，勿用空格，多个实例要分开。 默认 `auto`。路由器只允许 /tmp 下一级独立内存目录，重启清空。刷新节目单时新旧文件短暂共存。 [config.c L346–442](../src/config/config.c#L346-L442) |
 
 ##### 并发与缓冲
@@ -1052,7 +1052,7 @@ lan=192.168.18.0/24
 
 | 参数与模板行 | 怎么选，影响什么 |
 |---|---|
-| [`fallback_offset` L166–168](../config/defaults.conf#L166-L168) | **缺少直播源时回退秒数**  例如 7200，频道有回看入口时从两小时前开始。 范围 60 至 604800。 默认 `7200`。只改变请求时间，不缓存视频。 [catchup.c L348–395](../src/archive/catchup.c#L348-L395) |
+| [`fallback_offset` L166–168](../config/defaults.conf#L166-L168) | **缺少直播源时回退秒数**  例如 7200，频道有回看入口时从两小时前开始。 范围 60 至 604800。 默认 `7200`。只改变请求时间，不缓存视频。 [catchup.c L343–390](../src/archive/catchup.c#L343-L390) |
 | [`default_duration` L170–172](../config/defaults.conf#L170-L172) | **默认回看时长秒数**  例如 3600 表示一小时。 范围 1 至 604800。 默认 `3600`。只改变时间参数，不预先下载视频。 [playlist.c L75–116](../src/playlist/playlist.c#L75-L116) |
 | [`min_duration` L174–176](../config/defaults.conf#L174-L176) | **最短请求时长秒数**  例如 60，限制用时长发起的回看。 范围 1 至 604800。 默认 `60`。无额外内存开销。 [playlist.c L75–116](../src/playlist/playlist.c#L75-L116) |
 | [`max_duration` L178–180](../config/defaults.conf#L178-L180) | **最长请求时长秒数**  例如 21600 表示六小时。 范围 1 至 604800。 默认 `21600`。不预分配视频空间，长时间播放持续占用一路连接。 [playlist.c L75–116](../src/playlist/playlist.c#L75-L116) |
@@ -1173,7 +1173,7 @@ Linux 上，网关先按原规则检查请求地址、HTTP 响应和首个 188 �
 | 鉴权、回看目录和录制 | 登录线程等待定时唤醒，回看目录逐台查询。保留网络失败 60 秒、平台拒绝 900 秒的重试间隔。录制任务分批启动，先减每个任务的分片数，避免同时向平台索取过多回看地址。 |
 | 取节目单时切台失败 | `aux_clients` 只抬高总连接上限，节目单和台标也可能占满全部连接。降低它不能单独限制压缩任务。现有并发限制按路数和频道名判断，不会依据 CPU 占用自动降载。 |
 
-对应代码见 [timer.c · scheduler L28–87](../src/scheduler/timer.c#L28-L87) · [guide.c · from_days L115–173](../src/epg/guide.c#L115-L173) · [logo.c · logo_get L146–165](../src/logo/logo.c#L146-L165) · [auth.c · auth_worker L1031–1113](../src/archive/auth.c#L1031-L1113) · [catchup.c · archive_worker L203–253](../src/archive/catchup.c#L203-L253) · [server.c · serve L284–410](../src/gateway/server.c#L284-L410)。
+对应代码见 [timer.c · scheduler L28–87](../src/scheduler/timer.c#L28-L87) · [guide.c · from_days L115–173](../src/epg/guide.c#L115-L173) · [logo.c · logo_get L146–165](../src/logo/logo.c#L146-L165) · [auth.c · auth_worker L1031–1113](../src/archive/auth.c#L1031-L1113) · [catchup.c · archive_worker L198–248](../src/archive/catchup.c#L198-L248) · [server.c · serve L284–410](../src/gateway/server.c#L284-L410)。
 
 **下一步优先测什么？** 先在真机同时播放 4K、打开节目单并切台，记录每秒吞吐、CPU 空闲、软中断和切台时间。若多份节目单同时压缩造成卡顿，优先单独限制并行压缩数，给播放留连接。64 MiB 档仍建议错开客户端更新。回看目录、频道号和播放列表也有重复查表，但 118 个频道的规模下应先测量再引入索引。
 
@@ -1500,7 +1500,7 @@ IPv6 使用 `http://[::1]:31096/playlist.m3u?token=你的家庭令牌`，从本�
 | `tools/router-test.sh`      | 在限额容器中执行路由器播放和内存测试           |
 | `tools/verify.py`           | 核对真实或本地实例的双栈节目单、台标、直播与回看     |
 | `tests/acceptance.py`       | 检查验收工具的时间筛选和进程内存统计           |
-| `tests/auth_protocol.py`    | 模拟会话建立、更新和高清回看取址，核对媒体请求路径 |
+| `tests/auth_protocol.py`    | 模拟会话建立、更新和回看主号取址，核对不向备选号取址 |
 | `tests/forward.py`          | 验证 HTTPS 代理与双栈网关入口的连接        |
 | `tests/integration.py`      | 离线验证网关的配置、频道、媒体和双栈接口         |
 | `tests/media-timeout.patch` | 给媒体测试使用的超时时间补丁               |
