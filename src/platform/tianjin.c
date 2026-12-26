@@ -7,6 +7,8 @@
 static const Station stations[] = {
 #include "stations.inc"
 };
+_Static_assert(sizeof stations / sizeof stations[0] <= PLATFORM_IMAGES,
+               "Allow a logo slot per station");
 const PlatformConfig platform = {
     .index =
         ORIGIN "/pub/dataSource/ChannelPlatform/1100000142/index.js?v=11813",

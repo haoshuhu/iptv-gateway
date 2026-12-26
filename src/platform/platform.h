@@ -12,7 +12,8 @@ typedef struct {
   size_t count;
 } PlatformConfig;
 extern const PlatformConfig platform;
-#define PLATFORM_IMAGES 127
+// Online metadata can supply distinct logos for stations sharing a built-in image.
+#define PLATFORM_IMAGES 133
 int parse_index(Catalog *c, const char *data, size_t len);
 int configure_numbers(void);
 int platform_catalog(Catalog *dest, const Catalog *feed, bool online);

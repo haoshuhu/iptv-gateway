@@ -523,7 +523,7 @@ JSESSIONID 像平台发给终端的临时通行证，不需要用户抄进配置
 
 用户只选择频道，没有指定过去的时间，网关按内置对照表找直播源。组播经 `rtp2httpd` 接收，网关按块把视频送到电视。视频源的组播收流方式与播放器入口的访问检查各有分工。当前程序首次启动仍会等待平台认证，播放入口的令牌与来源检查也继续生效。
 
-对应代码见 [tianjin.c · platform_catalog L175–219](../src/platform/tianjin.c#L175-L219) · [server.c · handle L69–166](../src/gateway/server.c#L69-L166) · [access.c · allowed L27–40](../src/auth/access.c#L27-L40)。
+对应代码见 [tianjin.c · platform_catalog L177–221](../src/platform/tianjin.c#L177-L221) · [server.c · handle L69–166](../src/gateway/server.c#L69-L166) · [access.c · allowed L27–40](../src/auth/access.c#L27-L40)。
 
 #### 4.3 遥控器按的是 001，程序怎么去找 301？
 
@@ -541,7 +541,7 @@ JSESSIONID 像平台发给终端的临时通行证，不需要用户抄进配置
 
 读取在线索引时，程序按平台号更新节目 ID、别名和图片。优先取 `type58`，依次尝试 `type0`、`type100`、`type2`、`type1`，本频道没有图片再查备选号。`new_channels` 是索引里尚未收录的条目数，不能把它直接当成可播频道数。在线索引不可用时保留编译进来的资料。
 
-对应代码见 [tianjin.c · picture L76–87](../src/platform/tianjin.c#L76-L87) · [tianjin.c · parse_index L89–173](../src/platform/tianjin.c#L89-L173) · [src/platform/stations.inc L1–2](../src/platform/stations.inc#L1-L2)。
+对应代码见 [tianjin.c · picture L78–89](../src/platform/tianjin.c#L78-L89) · [tianjin.c · parse_index L91–175](../src/platform/tianjin.c#L91-L175) · [src/platform/stations.inc L1–2](../src/platform/stations.inc#L1-L2)。
 
 #### 4.4 检查说收到视频了，为什么电视还是黑的？
 
@@ -597,7 +597,7 @@ http://127.0.0.1:31090/tv?ch=301
 
 开机后，网关按平台号到天津联通官方平台更新节目信息和台标。直播、节目单和回看都沿用这套业务。你不用另外找个人订阅、下载 XMLTV 或另外部署服务给它供节目。播放器里看到的 M3U 和 XMLTV 是网关整理好交给电视的两张表。
 
-对应代码见 [tianjin.c · platform_catalog L175–219](../src/platform/tianjin.c#L175-L219) · [catalog.c · build_catalog L245–330](../src/channel/catalog.c#L245-L330) · [guide.c · guide_build L207–223](../src/epg/guide.c#L207-L223)。
+对应代码见 [tianjin.c · platform_catalog L177–221](../src/platform/tianjin.c#L177-L221) · [catalog.c · build_catalog L245–330](../src/channel/catalog.c#L245-L330) · [guide.c · guide_build L207–223](../src/epg/guide.c#L207-L223)。
 
 #### 4.8 想把天津卫视放到 801，改哪一项？
 
@@ -619,7 +619,7 @@ http://127.0.0.1:31090/tv?ch=301
 
 频道来源固定为天津联通官方平台。`channel_numbers` 只替换播放器的显示号，不改变平台频道编号、组播地址、节目单关联和回看身份。修改前保留配置副本，重启后重新加载播放列表。
 
-对应代码见 [timer.c · scheduler L28–87](../src/scheduler/timer.c#L28-L87) · [tianjin.c · configure_numbers L34–64](../src/platform/tianjin.c#L34-L64) · [playlist.c · playlist_get L3–55](../src/playlist/playlist.c#L3-L55) · [config.c · parse L122–234](../src/config/config.c#L122-L234) · [migrate.py · migrate_profile L18–37](../tools/migrate.py#L18-L37) · [migrate.py · upgrade L40–107](../tools/migrate.py#L40-L107)。
+对应代码见 [timer.c · scheduler L28–87](../src/scheduler/timer.c#L28-L87) · [tianjin.c · configure_numbers L36–66](../src/platform/tianjin.c#L36-L66) · [playlist.c · playlist_get L3–55](../src/playlist/playlist.c#L3-L55) · [config.c · parse L122–234](../src/config/config.c#L122-L234) · [migrate.py · migrate_profile L18–37](../tools/migrate.py#L18-L37) · [migrate.py · upgrade L40–107](../tools/migrate.py#L40-L107)。
 
 ### 五、电视里那张节目单，是谁每天排好的？
 
@@ -670,7 +670,7 @@ IPv4 和 IPv6 分开保存，避免把附有令牌的外网台标链接交给内
 
 | 选择         | 一张图怎样到达屏幕                     | 成本与限制                          |
 | ---------- | ----------------------------- | ------------------------------ |
-| `cache`，默认 | 第一次由网关下载。其他电视再要同一张图就从内存取      | 内外混用首选。按地址共享，最多 127 项，还受字节预算限制 |
+| `cache`，默认 | 第一次由网关下载。其他电视再要同一张图就从内存取      | 内外混用首选。按地址共享，最多 133 项，还受字节预算限制 |
 | `direct`   | 网关把原图片链接放进 M3U 和 XMLTV，由电视自己取 | 不存图。每台设备都要能到达专网，设置外部地址后禁止使用    |
 
 同一张图被两个频道共用时，用户看到两个台标，内存只保存一份。v1.2.4 实测列表 118 路、去重后 116 张，图片本体共 1,482,293 字节，约 1.41 MiB。`logo_ready` 表示可以提供台标的频道数，`image_count` 是缓存中的图片数。直连时缓存为零可以是正常现象。
@@ -997,7 +997,7 @@ lan=192.168.18.0/24
 
 | 参数与模板行 | 怎么选，影响什么 |
 |---|---|
-| [`channel_numbers` L41–43](../config/defaults.conf#L41-L43) | **遥控器显示号**  builtin 优先显示高清。广东卫视高清为 101，4K 为 8101。天津卫视高清保留 001，4K 从 030 改为 8030。自定义写 658:9001 或 301:002,302:001。左边是平台号，右边是三位或四位显示号。只改 tvg-chno，节目单和播放地址保持原样。 默认 `builtin`。配置最多 1023 字节，133 台的显示号表占 665 字节。播放器需支持 tvg-chno。 [tianjin.c L34–64](../src/platform/tianjin.c#L34-L64) |
+| [`channel_numbers` L41–43](../config/defaults.conf#L41-L43) | **遥控器显示号**  builtin 优先显示高清。广东卫视高清为 101，4K 为 8101。天津卫视高清保留 001，4K 从 030 改为 8030。自定义写 658:9001 或 301:002,302:001。左边是平台号，右边是三位或四位显示号。只改 tvg-chno，节目单和播放地址保持原样。 默认 `builtin`。配置最多 1023 字节，133 台的显示号表占 665 字节。播放器需支持 tvg-chno。 [tianjin.c L36–66](../src/platform/tianjin.c#L36-L66) |
 | [`runtime` L45–47](../config/defaults.conf#L45-L47) | **运行目录**  auto 让程序自动建目录。电脑放在当前配置目录下的 run，OpenWrt 放在 /tmp/iptv-gateway。指定位置可用 /tmp/iptv-test，勿用空格，多个实例要分开。 默认 `auto`。路由器只允许 /tmp 下一级独立内存目录，重启清空。刷新节目单时新旧文件短暂共存。 [config.c L346–442](../src/config/config.c#L346-L442) |
 
 ##### 并发与缓冲
@@ -1026,7 +1026,7 @@ lan=192.168.18.0/24
 | 参数与模板行 | 怎么选，影响什么 |
 |---|---|
 | [`logo_mode` L108–110](../config/defaults.conf#L108-L110) | **台标显示方式**  只选一种。家里和外面都看，保留 cache，网关按需把图片放在内存里。仅在家看且所有播放器都能直接访问专网图片，才选 direct，同时留空 public_base4 和 public_base6。 默认 `cache`。cache 的图片总量受下一项限制。direct 不缓存图片。两种方式都不把图片写入闪存。 [logo.c L29–37](../src/logo/logo.c#L29-L37) |
-| [`logo_max_bytes` L112–117](../config/defaults.conf#L112-L117) | **台标缓存上限字节数**  cache 模式保存的图片合计不超过此值，超出按最久未用淘汰。 范围 65536 至 33554432。 桌面 `2097152`，路由器 `524288` / `2097152` / `2097152`。133 个频道的内置台标按地址去重后有 127 张，实际占用受字节上限约束。64 MiB 档建议 524288 字节，放不下的图按需重新获取。 [logo.c L100–145](../src/logo/logo.c#L100-L145) |
+| [`logo_max_bytes` L112–117](../config/defaults.conf#L112-L117) | **台标缓存上限字节数**  cache 模式保存的图片合计不超过此值，超出按最久未用淘汰。 范围 65536 至 33554432。 桌面 `2097152`，路由器 `524288` / `2097152` / `2097152`。内置台标去重后有 127 张，在线目录可能为每台提供不同图片。最多 133 个缓存槽位，图片总量受字节上限约束。64 MiB 档建议 524288 字节，放不下的图按需重新获取。 [logo.c L100–145](../src/logo/logo.c#L100-L145) |
 | [`logo_ttl` L119–121](../config/defaults.conf#L119-L121) | **台标有效期秒数**  例如 86400 为一天。到期后下次使用才重新获取，direct 忽略。 范围 60 至 604800。 默认 `86400`。不额外预分配图片，更新时临时保留旧图，单次下载最多另占 160 KiB。 [logo.c L100–145](../src/logo/logo.c#L100-L145) |
 | [`logo_retry` L123–125](../config/defaults.conf#L123-L125) | **台标失败重试间隔秒数**  例如 300 等于 5 分钟，间隔内优先用上次成功的图片。 范围 1 至 86400。 默认 `300`。失败计时随缓存条目保存。 [logo.c L100–145](../src/logo/logo.c#L100-L145) |
 
