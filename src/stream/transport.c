@@ -3,7 +3,7 @@
 typedef struct {
   FILE *fp;
   long long left;
-  bool chunks, local;
+  bool chunks, local, hd_live;
   size_t chunk_left;
 } Source;
 static int dial(const char *host, const char *port) {
@@ -99,10 +99,13 @@ static int open_source(const char *input, Source *s) {
     struct timeval tv = {cfg.timeout, 0};
     setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
     setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof tv);
+    const char *startup = s->hd_live && s->local && !strncmp(url, "rtp://", 6)
+                              ? "X-Gateway-HD: 1\r\n"
+                              : "";
     int n = fmt(line, sizeof line,
                 "GET %s HTTP/1.1\r\nHost: %s\r\nUser-Agent: "
-                "IPTV-Gateway/1\r\nConnection: close\r\n\r\n",
-                target, auth);
+                "IPTV-Gateway/1\r\n%sConnection: close\r\n\r\n",
+                target, auth, startup);
     if (n < 0 || write_all(fd, line, n)) {
       close(fd);
       return 502;
@@ -277,8 +280,8 @@ done:
 }
 #endif
 
-int relay(int fd, const char *url) {
-  Source s = {0};
+int relay(int fd, const char *url, bool hd) {
+  Source s = {.hd_live = hd && !strncmp(url, "rtp://", 6)};
   int code = open_source(url, &s);
   if (code != 200) {
     error_response(fd, code == 503 ? 503 : 502);
@@ -297,10 +300,14 @@ int relay(int fd, const char *url) {
     error_response(fd, 502);
     return -1;
   }
-  const char *head =
+  static const char head[] =
       "HTTP/1.1 200 OK\r\nContent-Type: video/mp2t\r\nCache-Control: "
       "no-store\r\nConnection: close\r\n\r\n";
-  if (!write_all(fd, head, strlen(head)) && !write_all(fd, buf, (size_t)n)) {
+  // Send the headers and first verified TS packet together, even on a WAN.
+  char first[sizeof head - 1 + 188];
+  memcpy(first, head, sizeof head - 1);
+  memcpy(first + sizeof head - 1, buf, 188);
+  if (!write_all(fd, first, sizeof first)) {
 #ifdef __linux__
     if (s.local && !s.chunks && s.left < 0 &&
         relay_local_splice(fd, fileno(s.fp))) {

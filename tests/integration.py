@@ -91,7 +91,7 @@ class Fixture(http.server.BaseHTTPRequestHandler):
                 body = b"<tv></tv>"
         elif path == "/logo":
             self.server.logo_requests += 1
-            body = b"\x89PNG\r\n\x1a\nTEST"
+            body = b"\x89PNG\r\n\x1a\n".ljust(159348, b"\x00")
         elif path == "/media":
             self.server.params = parse_qs(urlsplit(self.path).query)
             self.send_response(200)
@@ -360,6 +360,27 @@ def main():
             assert guides[0] == get("127.0.0.1", v4, "/epgiptv.xml")
             print("PASS: concurrent gzip responses isolate IPv4 and IPv6")
 
+            def conditional(via6, tag=None, authorized=True):
+                c = http.client.HTTPConnection("::1" if via6 else "127.0.0.1",
+                                               v6 if via6 else v4, timeout=5)
+                path = "/epgiptv.gz" + ("?token=" + token if via6 and authorized else "")
+                headers = {"If-None-Match": tag} if tag else {}
+                try:
+                    c.request("GET", path, headers=headers)
+                    reply = c.getresponse()
+                    return reply.status, reply.getheader("ETag"), reply.read()
+                finally:
+                    c.close()
+
+            status, tag, body = conditional(False)
+            assert status == 200 and tag and gzip.decompress(body) == guides[0]
+            assert conditional(False, tag) == (304, tag, b"")
+            assert conditional(False, '"other", ' + tag[2:]) == (304, tag, b"")
+            status, tag6, body = conditional(True, tag)
+            assert status == 200 and tag6 != tag and gzip.decompress(body) == guides[1]
+            assert conditional(True, tag6) == (304, tag6, b"")
+            assert conditional(True, tag6, authorized=False)[0] == 401
+
             subprocess.run(
                 [
                     sys.executable,
@@ -420,6 +441,8 @@ def main():
             assert json.loads(cmd("status").stdout)["ok"]
             for via6 in (False, True):
                 assert b"<title>Updated</title>" in guide(via6)
+            status, new_tag, body = conditional(False, tag)
+            assert status == 200 and new_tag != tag and b"<title>Updated</title>" in gzip.decompress(body)
             srv.updated = False
             print("PASS: failed refresh keeps last catalog and guide, retries recover")
             sock = root / "run/media.sock"
@@ -583,7 +606,8 @@ def main():
         )
         with running(exe, large):
             wait_for(lambda: health()["ok"])
-            body = get("127.0.0.1", v4, "/epgiptv.gz")
+            status, large_tag, body = conditional(False, tag)
+            assert status == 200 and large_tag is None
             assert len(body) > 2 * 1024 * 1024 and gzip.decompress(body) == doc
             print("PASS: oversized gzip streams without dropping bytes")
 

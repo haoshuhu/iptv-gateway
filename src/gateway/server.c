@@ -106,9 +106,9 @@ static void handle(int fd, bool v6, uint32_t peer) {
            !strcmp(path, "/playlist-v6.m3u"))
     playlist_get(fd, v6 || only6);
   else if (!strcmp(path, "/epgiptv.gz") || !strcmp(path, "/epgiptv.xml.gz"))
-    guide_get(fd, true, v6);
+    guide_get(fd, true, v6, space + 1);
   else if (!strcmp(path, "/epgiptv.xml"))
-    guide_get(fd, false, v6);
+    guide_get(fd, false, v6, NULL);
   else if (!strncmp(path, "/logo/", 6)) {
     char *no = path + 6;
     char *dot = strrchr(no, '.');
@@ -134,6 +134,8 @@ static void handle(int fd, bool v6, uint32_t peer) {
     // Reserve capacity before requesting a fresh replay URL from the platform.
     bool uhd = strcasestr(ch->name, "4K") || strcasestr(ch->name, "8K") ||
                strcasestr(ch->name, "UHD");
+    bool hd = !uhd && (strstr(ch->name, "高清") || strcasestr(ch->name, "HD") ||
+                       strstr(ch->name, "1080"));
     pthread_mutex_lock(&mu);
     bool full = state.active >= cfg.clients ||
                 (uhd && cfg.uhd_clients && active_uhd >= cfg.uhd_clients);
@@ -151,7 +153,7 @@ static void handle(int fd, bool v6, uint32_t peer) {
     int code = stream_url(ch, q, url, sizeof url, time(NULL));
     catalog_release(list);
     if (code == 200)
-      relay(fd, url);
+      relay(fd, url, hd);
     else
       error_response(fd, code);
     pthread_mutex_lock(&mu);

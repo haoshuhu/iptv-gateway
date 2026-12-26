@@ -101,7 +101,7 @@ IPv6 入口和配置了 `public_base4` 后的 IPv4 入口都要令牌。令牌�
 IPv6 监听是可选的。系统没有 IPv6 或 IPv6 端口无法绑定时，网关会继续只提供 IPv4，`status` 中的 `v6_ready` 为 `false`，不会因此阻止启动；IPv4 监听失败仍会使启动失败。
 
 - **电视访问** 把网关电脑的内网地址固定下来。示例 host4=192.168.18.200。如果子网掩码是 `255.255.255.0`，填 lan=192.168.18.0/24。只需一条允许网段，本机回环仍然能用。四种使用场景和 IPv6 选址见[第七章的地址示例](docs/IPTV-TECH-SHARE.md#电脑上能看换成客厅电视或外面的手机地址怎么填)。
-- **频道和目录** 正式版只使用天津联通平台和项目内置的机顶盒频道号。`channel_numbers=builtin` 保留原号表。要把天津卫视高清改为 801，设 `channel_numbers=301:801`，重启并重载列表。`runtime=auto` 在电脑上使用配置目录下的 `run`，OpenWrt 使用 `/tmp/iptv-gateway`。
+- **频道和目录** 正式版只使用天津联通平台和项目内置的机顶盒频道号。`channel_numbers=builtin` 显示 133 台，16 组高清和 4K 同时提供。广东卫视高清为 101，4K 为 8101。天津卫视高清保留 001，4K 为 8030。只提供一个版本的频道保留原号码。要把天津卫视高清改为 801，设 `channel_numbers=301:801`，重启并重载列表。`runtime=auto` 在电脑上使用配置目录下的 `run`，OpenWrt 使用 `/tmp/iptv-gateway`。
 - **修改配置** 先 `stop`，确认退出后再改文件，然后 `start`。`refresh` 只重新安排频道和节目单刷新，不代替重启。
 - **登录自启** 先停止手动实例，再执行 `python3 deploy/macos/service.py install`；后续使用同目录脚本的 `status`、`restart`、`stop`、`start`、`uninstall`。Linux 和 OpenWrt 的安装方式见[技术说明](docs/IPTV-TECH-SHARE.md#七构建与部署)。
 - **公网访问** 优先使用家庭 VPN。需要域名直连时，在网关主机前放带证书的反向代理，只把公网流量转给代理；不要把免令牌的内网入口直接映射到公网。详见[公网访问](#公网访问域名和端口转发)。
@@ -205,7 +205,7 @@ git submodule status
 | `src/gateway/server.c`      | 双栈监听、请求分发、并发控制和状态接口         |
 | `src/logo/logo.c`           | 台标直连地址生成、内存缓存和图片响应          |
 | `src/platform/platform.h`   | 天津联通业务数据结构与平台接口             |
-| `src/platform/stations.inc` | 内置频道映射，包括平台号、显示号、节目单编号和直播数据 |
+| `src/platform/stations.inc` | 内置频道映射，包括平台号、显示号、固定节目单标识和直播数据 |
 | `src/platform/tianjin.c`    | 天津联通平台入口、频道索引解析和显示号覆盖       |
 | `src/playlist/playlist.c`   | M3U 输出、回看标签及直播或回看媒体目标选择     |
 | `src/scheduler/timer.c`     | 频道目录和节目单的后台刷新计划             |
@@ -230,6 +230,7 @@ git submodule status
 | `third_party/patches/rtp2httpd/0003-log-redaction.patch`       | 限制媒体日志中的敏感请求信息                |
 | `third_party/patches/rtp2httpd/0004-router-control-pool.patch` | 降低路由器媒体控制缓冲的分配开销              |
 | `third_party/patches/rtp2httpd/0005-macos-local-batch.patch` | macOS 本机视频发送缓冲 |
+| `third_party/patches/rtp2httpd/0006-multicast-first-packet.patch` | 高清组播新观众加入时先发送第一份有序数据 |
 
 ### 构建与验收代码
 

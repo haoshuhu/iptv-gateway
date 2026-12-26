@@ -2,7 +2,7 @@
 #include "gw.h"
 typedef struct {
   const char *no, *name, *epg, *aliases, *multicast, *alt_nos, *group, *display,
-      *picture;
+      *picture, *id;
 } Station;
 typedef struct {
   const char *index, *day, *picture, *collection, *epg_key, *name_key, *pic_key,
@@ -12,7 +12,7 @@ typedef struct {
   size_t count;
 } PlatformConfig;
 extern const PlatformConfig platform;
-#define PLATFORM_IMAGES 116
+#define PLATFORM_IMAGES 127
 int parse_index(Catalog *c, const char *data, size_t len);
 int configure_numbers(void);
 int platform_catalog(Catalog *dest, const Catalog *feed, bool online);

@@ -23,13 +23,13 @@ origin = re.search(
 )[1]
 if (
     hashlib.sha256(table).hexdigest()
-    != "d1996984d2f75d1e5198e9962f59614bb06a8095106ac56f4bc826c4d1cfb85b"
+    != "c09b37fb48c67fbd18288d0f90056ac033faf43e7dcb8e0f4b4f87bd89f0daca"
     or hashlib.sha256(origin).hexdigest()
     != "39f3e863f0f2cc31b75c0b6952d20ca9c535d7d280244337bc554d1bbffb46ef"
 ):
     raise SystemExit("Review platform metadata before updating its fingerprints")
 public_groups = set(re.findall(rb'"(2[23]\d(?:\.\d+){3}:\d+)"', table))
-if len(public_groups) != 118:
+if len(public_groups) != 133:
     raise SystemExit("Unexpected station data")
 for file in ("config/defaults.conf", "config/user.conf.example"):
     raw = Path(file).read_bytes()

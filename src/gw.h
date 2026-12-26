@@ -26,6 +26,7 @@
 #include <unistd.h>
 #include <zlib.h>
 #define MAX_ROWS 512
+#define DISPLAY_CAP 5
 #define URL_CAP 2048
 #define PATH_CAP 512
 // clang-format off
@@ -88,7 +89,7 @@ typedef struct {
 } Settings;
 typedef struct {
   char no[16], id[64], name[128], group[80], epgid[64], alias[128];
-  char alt[64], number[4];
+  char alt[64], number[DISPLAY_CAP];
   const char *live, *archive, *logo;
 } Channel;
 typedef struct {
@@ -127,7 +128,7 @@ int response(int fd, int status, const char *mime, const void *body,
 void error_response(int fd, int code);
 int socket_local(const char *path, bool server);
 int fetch(const char *url, void *out, size_t cap, size_t *len);
-int relay(int fd, const char *url);
+int relay(int fd, const char *url, bool hd);
 int start_media(void);
 void stop_media(void);
 int monitor_media(void);
@@ -148,7 +149,7 @@ int stream_url(const Channel *ch, const char *q, char *url, size_t len,
                time_t now);
 int guide_build(void);
 int guide_restore(void);
-void guide_get(int fd, bool gzip, bool v6);
+void guide_get(int fd, bool gzip, bool v6, const char *headers);
 time_t next_epg(time_t now);
 int source_delay(int status);
 void *scheduler(void *arg);

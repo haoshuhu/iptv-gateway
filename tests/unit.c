@@ -45,7 +45,8 @@ int main(void) {
                     now) == 400);
   const char *invalid[] = {"301:002",   "301:801,301:802", "301:000",
                            "301:7",     "301:800,",        "301:801,302:801",
-                           "70001:999", "301:a88"};
+                           "70001:999", "301:a88", "301:0001", "301:10000",
+                           "301:8101", "658:101"};
   for (size_t i = 0; i < sizeof invalid / sizeof invalid[0]; i++) {
     strcpy(cfg.channel_numbers, invalid[i]);
     assert(configure_numbers() != 0);
@@ -55,7 +56,7 @@ int main(void) {
   Catalog *list = calloc(1, sizeof *list);
   assert(list);
   list->refs = 1;
-  assert(!platform_catalog(list, NULL, false) && list->n == 118);
+  assert(!platform_catalog(list, NULL, false) && list->n == 133);
   const Channel *one = &list->row[0];
   assert(!strcmp(one->number, "002") && !strcmp(one->id, "001"));
   assert(!strcmp(list->row[1].number, "001") &&
@@ -96,6 +97,15 @@ int main(void) {
   const Channel *matched = lookup(combined, "301");
   assert(matched && matched->archive && matched->live);
   assert(!strcmp(matched->number, "001"));
+  const Channel *hd = lookup(combined, "335"), *uhd = lookup(combined, "648");
+  assert(hd && uhd && !strcmp(hd->number, "101") && !strcmp(uhd->number, "8101"));
+  assert(!strcmp(hd->id, "hd335") && !strcmp(uhd->id, "101"));
+  assert(!strcmp(lookup(combined, "658")->number, "8030"));
+  assert(!strcmp(lookup(combined, "646")->number, "076"));
+  for (int i = 1; i < combined->n; i++)
+    assert(atoi(combined->row[i - 1].number) < atoi(combined->row[i].number));
+  strcpy(cfg.channel_numbers, "658:9001");
+  assert(!configure_numbers());
   assert(!strcmp(matched->live, one->live) && !strcmp(matched->id, one->id));
   assert(!lookup(combined, "9001") && combined->n == list->n);
   assert(stream_url(matched, "b=20261214190000&e=20261214193000", u, sizeof u,
@@ -107,7 +117,7 @@ int main(void) {
   catalog_release(combined);
   catalog_release(list);
   puts("PASS: optional archive mapping preserves built-in live sources");
-  puts("PASS: 118 built-in stations, metadata refresh, malformed index "
+  puts("PASS: 133 built-in stations, metadata refresh, malformed index "
        "rejected");
   puts(
       "PASS: scheduler, midnight fallback, explicit times and duration bounds");

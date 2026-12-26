@@ -139,7 +139,7 @@
 
 播放器只看到两个网络入口，分别给 IPv4 和 IPv6 使用。即便电视用 IPv6 连进来，网关接收直播的一侧仍可以是 IPv4。测试报告中的“双栈”指播放器到网关的这段路。
 
-对应代码见 [media.c · start_media L11–38](../src/stream/media.c#L11-L38) · [server.c · listener L175–208](../src/gateway/server.c#L175-L208) · [server.c · control L209–224](../src/gateway/server.c#L209-L224) · [transport.c · open_source L40–164](../src/stream/transport.c#L40-L164)。
+对应代码见 [media.c · start_media L11–38](../src/stream/media.c#L11-L38) · [server.c · listener L177–210](../src/gateway/server.c#L177-L210) · [server.c · control L211–226](../src/gateway/server.c#L211-L226) · [transport.c · open_source L40–167](../src/stream/transport.c#L40-L167)。
 
 #### 为什么有的资料写在程序里，有的要留在家里？
 
@@ -157,7 +157,7 @@
 
 **对照代码看这个细节。** 主程序把生效配置保存在全局 `cfg`，用 `state` 记录服务状态，当前频道目录由 `catalog` 指向。读取目录时先增加引用计数，使用完再释放。这样更新频道时，正在生成的列表仍能读完原来的目录。专网节目单、图片及字段名集中在平台模块。认证与回看另有各自的业务模块，平台变更时也需检查这两处。
 
-对应代码见 [src/common/common.c L1–6](../src/common/common.c#L1-L6) · [src/gw.h L63–103](../src/gw.h#L63-L103) · [src/platform/tianjin.c L6–23](../src/platform/tianjin.c#L6-L23) · [src/platform/stations.inc L1–119](../src/platform/stations.inc#L1-L119) · [catalog.c · catalog_acquire L63–70](../src/channel/catalog.c#L63-L70) · [catalog.c · catalog_release L82–90](../src/channel/catalog.c#L82-L90)。
+对应代码见 [src/common/common.c L1–6](../src/common/common.c#L1-L6) · [src/gw.h L63–103](../src/gw.h#L63-L103) · [src/platform/tianjin.c L6–23](../src/platform/tianjin.c#L6-L23) · [src/platform/stations.inc L1–134](../src/platform/stations.inc#L1-L134) · [catalog.c · catalog_acquire L63–70](../src/channel/catalog.c#L63-L70) · [catalog.c · catalog_release L82–90](../src/channel/catalog.c#L82-L90)。
 
 ### 三、网关和平台怎么说话？
 
@@ -457,7 +457,7 @@ JSESSIONID 像平台发给终端的临时通行证，不需要用户抄进配置
 
 对应代码见 [auth.c · epg_heartbeat L1016–1029](../src/archive/auth.c#L1016-L1029) · [auth.c · auth_wait L932–948](../src/archive/auth.c#L932-L948) · [auth.c · auth_invalidate L1201–1224](../src/archive/auth.c#L1201-L1224) · [auth.c · tvod_check L677–721](../src/archive/auth.c#L677-L721) · [catchup.c · archive_worker L198–244](../src/archive/catchup.c#L198-L244)。
 
-对应代码见 [auth.c · auth_worker L1031–1113](../src/archive/auth.c#L1031-L1113) · [auth.c · auth_start L1115–1144](../src/archive/auth.c#L1115-L1144) · [auth.c · auth_health L1251–1260](../src/archive/auth.c#L1251-L1260) · [server.c · wait_for_auth L262–280](../src/gateway/server.c#L262-L280)。
+对应代码见 [auth.c · auth_worker L1031–1113](../src/archive/auth.c#L1031-L1113) · [auth.c · auth_start L1115–1144](../src/archive/auth.c#L1115-L1144) · [auth.c · auth_health L1251–1260](../src/archive/auth.c#L1251-L1260) · [server.c · wait_for_auth L264–282](../src/gateway/server.c#L264-L282)。
 
 #### 3.6 用户到底要填哪些资料？这些资料在哪一步使用？
 
@@ -517,13 +517,13 @@ JSESSIONID 像平台发给终端的临时通行证，不需要用户抄进配置
 
 网关检查日期、时长和本频道回看能力，向平台取得可用媒体目标。视频由媒体进程接收，再经网关当前的连接送回播放器。播放器始终使用网关对外的两个端口。
 
-对应代码见 [playlist.c · playlist_get L3–55](../src/playlist/playlist.c#L3-L55) · [playlist.c · stream_url L75–116](../src/playlist/playlist.c#L75-L116) · [transport.c · open_source L40–164](../src/stream/transport.c#L40-L164) · [transport.c · relay L280–317](../src/stream/transport.c#L280-L317)。
+对应代码见 [playlist.c · playlist_get L3–55](../src/playlist/playlist.c#L3-L55) · [playlist.c · stream_url L75–116](../src/playlist/playlist.c#L75-L116) · [transport.c · open_source L40–167](../src/stream/transport.c#L40-L167) · [transport.c · relay L283–324](../src/stream/transport.c#L283-L324)。
 
 #### 4.2 直播，接上现在正在播的一路
 
 用户只选择频道，没有指定过去的时间，网关按内置对照表找直播源。组播经 `rtp2httpd` 接收，网关按块把视频送到电视。视频源的组播收流方式与播放器入口的访问检查各有分工。当前程序首次启动仍会等待平台认证，播放入口的令牌与来源检查也继续生效。
 
-对应代码见 [tianjin.c · platform_catalog L174–217](../src/platform/tianjin.c#L174-L217) · [server.c · handle L69–164](../src/gateway/server.c#L69-L164) · [access.c · allowed L27–40](../src/auth/access.c#L27-L40)。
+对应代码见 [tianjin.c · platform_catalog L175–219](../src/platform/tianjin.c#L175-L219) · [server.c · handle L69–166](../src/gateway/server.c#L69-L166) · [access.c · allowed L27–40](../src/auth/access.c#L27-L40)。
 
 #### 4.3 遥控器按的是 001，程序怎么去找 301？
 
@@ -541,7 +541,7 @@ JSESSIONID 像平台发给终端的临时通行证，不需要用户抄进配置
 
 读取在线索引时，程序按平台号更新节目 ID、别名和图片。优先取 `type58`，依次尝试 `type0`、`type100`、`type2`、`type1`，本频道没有图片再查备选号。`new_channels` 是索引里尚未收录的条目数，不能把它直接当成可播频道数。在线索引不可用时保留编译进来的资料。
 
-对应代码见 [tianjin.c · picture L75–86](../src/platform/tianjin.c#L75-L86) · [tianjin.c · parse_index L88–172](../src/platform/tianjin.c#L88-L172) · [src/platform/stations.inc L1–2](../src/platform/stations.inc#L1-L2)。
+对应代码见 [tianjin.c · picture L76–87](../src/platform/tianjin.c#L76-L87) · [tianjin.c · parse_index L89–173](../src/platform/tianjin.c#L89-L173) · [src/platform/stations.inc L1–2](../src/platform/stations.inc#L1-L2)。
 
 #### 4.4 检查说收到视频了，为什么电视还是黑的？
 
@@ -549,7 +549,7 @@ JSESSIONID 像平台发给终端的临时通行证，不需要用户抄进配置
 
 直播请求先找频道。组播交给媒体进程，HTTP MPEG-TS 由主程序读取，第一包至少取满 188 字节并检查同步字节 `47`（十六进制）。视频按块转发，路由器无需保存整部节目。IPv6 播放器可以用 `/tv6` 看同一套频道，接收专网组播的一侧仍可使用 IPv4。
 
-对应代码见 [transport.c · open_source L40–164](../src/stream/transport.c#L40-L164) · [transport.c · relay L280–317](../src/stream/transport.c#L280-L317) · [playlist.c · stream_url L75–116](../src/playlist/playlist.c#L75-L116)。
+对应代码见 [transport.c · open_source L40–167](../src/stream/transport.c#L40-L167) · [transport.c · relay L283–324](../src/stream/transport.c#L283-L324) · [playlist.c · stream_url L75–116](../src/playlist/playlist.c#L75-L116)。
 
 #### 4.5 按一下天津卫视，电视究竟发了哪句话？
 
@@ -569,7 +569,7 @@ http://127.0.0.1:31090/tv?ch=301
 
 `clients` 限制同时播放路数。达到上限时新请求会收到 503。节目表、台标和健康检查共用额外的连接余量。媒体进程异常退出时主程序会尝试重新启动，受影响的电视可能需要重新选台。
 
-对应代码见 [server.c · handle L69–164](../src/gateway/server.c#L69-L164) · [transport.c · relay L280–317](../src/stream/transport.c#L280-L317) · [media.c · monitor_media L39–54](../src/stream/media.c#L39-L54)。
+对应代码见 [server.c · handle L69–166](../src/gateway/server.c#L69-L166) · [transport.c · relay L283–324](../src/stream/transport.c#L283-L324) · [media.c · monitor_media L39–54](../src/stream/media.c#L39-L54)。
 
 #### 4.6 要看昨晚的新闻，电视还得多说哪两句话？
 
@@ -589,7 +589,7 @@ http://127.0.0.1:31090/tv?ch=301
 3. 网关后台按频道收集回看能力。播放器点播时按节目时间请求可用目标。某频道列有回看，仍可能因为节目尚未结束、内容限制或上游异常而失败。
 4. 电视收到正确时段的节目，才算回看验证通过。只看 `catchup` 计数或检查视频包头，无法证明画面对应昨天的新闻。
 
-对应代码见 [playlist.c · playlist_get L3–55](../src/playlist/playlist.c#L3-L55) · [playlist.c · stream_url L75–116](../src/playlist/playlist.c#L75-L116) · [catchup.c · archive_available L264–276](../src/archive/catchup.c#L264-L276) · [catchup.c · operator_archive_status L397–414](../src/archive/catchup.c#L397-L414) · [unit.c · main L5–114](../tests/unit.c#L5-L114)。
+对应代码见 [playlist.c · playlist_get L3–55](../src/playlist/playlist.c#L3-L55) · [playlist.c · stream_url L75–116](../src/playlist/playlist.c#L75-L116) · [catchup.c · archive_available L264–276](../src/archive/catchup.c#L264-L276) · [catchup.c · operator_archive_status L397–414](../src/archive/catchup.c#L397-L414) · [unit.c · main L5–124](../tests/unit.c#L5-L124)。
 
 #### 4.7 为什么没有“频道来源”让用户选？
 
@@ -597,25 +597,29 @@ http://127.0.0.1:31090/tv?ch=301
 
 开机后，网关按平台号到天津联通官方平台更新节目信息和台标。直播、节目单和回看都沿用这套业务。你不用另外找个人订阅、下载 XMLTV 或另外部署服务给它供节目。播放器里看到的 M3U 和 XMLTV 是网关整理好交给电视的两张表。
 
-对应代码见 [tianjin.c · platform_catalog L174–217](../src/platform/tianjin.c#L174-L217) · [catalog.c · build_catalog L245–330](../src/channel/catalog.c#L245-L330) · [guide.c · guide_build L207–223](../src/epg/guide.c#L207-L223)。
+对应代码见 [tianjin.c · platform_catalog L175–219](../src/platform/tianjin.c#L175-L219) · [catalog.c · build_catalog L245–330](../src/channel/catalog.c#L245-L330) · [guide.c · guide_build L207–223](../src/epg/guide.c#L207-L223)。
 
 #### 4.8 想把天津卫视放到 801，改哪一项？
+
+默认列表有 133 台。16 组同时提供高清和 4K 的频道，高清放在原来的位置，4K 排在列表末尾，显示号在原号前加一个 8。比如广东卫视的高清是 101，4K 是 8101。天津卫视原本有两个号码，高清保留 001，4K 从 030 改为 8030。只提供单一版本的频道保留原号。
+
+播放器用 `tvg-chno` 显示号码，用 `tvg-id` 查节目单。原有 118 台的 `tvg-id` 保持不变，新加入的高清频道使用独立标识。例如广东卫视高清用 `hd335`，原有 4K 仍用 `101`。升级时如果旧节目单的频道数与当前目录不一致，网关会提前更新节目单，更新期间继续提供上次成功的文件。
 
 要改播放器里显示的频道号，只需要在 `defaults.conf` 里改 `channel_numbers` 这一行。下面三种写法选一种。
 
 | 想怎么排                         | 这一行怎样写                            |
 | ---------------------------- | --------------------------------- |
-| 和机顶盒一样                       | `channel_numbers=builtin`         |
+| 高清优先，成对的 4K 号加前缀 8         | `channel_numbers=builtin`         |
 | 把平台号 301 的天津卫视高清从 001 改到 801 | `channel_numbers=301:801`         |
 | 让前两个频道互换位置                   | `channel_numbers=301:002,302:001` |
 
-冒号左边填平台号，可以从播放地址的 `ch=301` 读出来。右边是想让电视显示的三位数字，从 `001` 到 `999`。多项之间用英文逗号，不加空格。只写 `301:002`，原来占 002 的台还在，两家就撞号了，`check` 会提醒你。未知平台号、一个台写两次也会被拒绝。
+冒号左边填平台号，可以从播放地址的 `ch=301` 读出来。右边是想让电视显示的三位或四位数字，从 `001` 到 `9999`。多项之间用英文逗号，不加空格。只写 `301:002`，原来占 002 的台还在，两家就撞号了，`check` 会提醒你。未知平台号、一个台写两次也会被拒绝。
 
 改好后重启网关，让电视重新载入频道表。单独修改天津卫视的例子会把 `tvg-chno` 变成 `801`，`tvg-id` 仍为 `001`，播放地址里仍是 `ch=301`。所以昨晚的新闻还在原来的节目单上，视频也还是天津卫视。只按文件先后顺序排列、忽略 `tvg-chno` 的播放器可能仍显示原顺序。
 
 频道来源固定为天津联通官方平台。`channel_numbers` 只替换播放器的显示号，不改变平台频道编号、组播地址、节目单关联和回看身份。修改前保留配置副本，重启后重新加载播放列表。
 
-对应代码见 [tianjin.c · configure_numbers L34–63](../src/platform/tianjin.c#L34-L63) · [playlist.c · playlist_get L3–55](../src/playlist/playlist.c#L3-L55) · [config.c · parse L122–234](../src/config/config.c#L122-L234) · [migrate.py · migrate_profile L18–37](../tools/migrate.py#L18-L37) · [migrate.py · upgrade L40–107](../tools/migrate.py#L40-L107)。
+对应代码见 [timer.c · scheduler L28–87](../src/scheduler/timer.c#L28-L87) · [tianjin.c · configure_numbers L34–64](../src/platform/tianjin.c#L34-L64) · [playlist.c · playlist_get L3–55](../src/playlist/playlist.c#L3-L55) · [config.c · parse L122–234](../src/config/config.c#L122-L234) · [migrate.py · migrate_profile L18–37](../tools/migrate.py#L18-L37) · [migrate.py · upgrade L40–107](../tools/migrate.py#L40-L107)。
 
 ### 五、电视里那张节目单，是谁每天排好的？
 
@@ -642,7 +646,11 @@ EPG 就是电子节目指南。每天默认 04:30，程序取一份频道目录�
 
 IPv4 和 IPv6 分开保存，避免把附有令牌的外网台标链接交给内网客户端。每次访问仍先做权限检查。访问地址改变、节目单更新或频道表重新发布，下一次访问会重新生成。下载中的旧副本会等最后一个读者离开再释放。缓存只在内存里，桌面版每个入口最多保留 2 MiB，128、256 MiB 路由器档每个入口最多保留 1 MiB。超过容量时分段发送，不保留超大的结果。小米 mini 的 64 MiB 档始终使用流式压缩，不增加常驻缓存。
 
-对应代码见 [guide.c · guide_get L387–482](../src/epg/guide.c#L387-L482) · [guide.c · emit L313–322](../src/epg/guide.c#L313-L322) · [guide.c · render_guide L323–385](../src/epg/guide.c#L323-L385) · [guide.c · compress_part L281–311](../src/epg/guide.c#L281-L311) · [guide.c · send_body L259–265](../src/epg/guide.c#L259-L265)。
+播放器如果保存了上次下载的节目单，可以把它的版本标记 `ETag` 放在下一次请求的 `If-None-Match` 里。就像拿着昨天的时刻表问今天有没有改。网关先检查访问权限，再按当前入口的压缩内容核对标记。内容相同就返回 `304`，播放器继续用手里的节目单。内容变了就返回 `200` 和完整节目单。普通请求仍然得到完整数据。
+
+只有能放进缓存的 gzip 响应支持这项检查。每份缓存增加 48 字节，生成时计算一次标记。浏览器或播放器可以私有保存这份响应，每次复用前都要向网关确认。外网节目单含有带令牌的台标链接，应按私有数据保管。原始 XML 和超限的流式响应继续逐次发送。
+
+对应代码见 [guide.c · matches_etag L261–291](../src/epg/guide.c#L261-L291) · [server.c · handle L69–166](../src/gateway/server.c#L69-L166) · [guide.c · guide_get L427–530](../src/epg/guide.c#L427-L530) · [guide.c · emit L353–362](../src/epg/guide.c#L353-L362) · [guide.c · render_guide L363–425](../src/epg/guide.c#L363-L425) · [guide.c · compress_part L321–351](../src/epg/guide.c#L321-L351) · [guide.c · send_body L292–305](../src/epg/guide.c#L292-L305)。
 
 #### 凌晨更新到一半断网，早上还有节目单吗？
 
@@ -652,7 +660,7 @@ IPv4 和 IPv6 分开保存，避免把附有令牌的外网台标链接交给内
 
 目录索引最多读 1 MiB，单个日期响应最多读 768 KiB。解析器先找对应字段，再解码字符串、处理转义，写 XML 时把特殊字符转义。例如标题里的 `&` 在 XML 文件中写作 `&amp;`，播放器读回后仍显示 `&`。程序对节目数量和结束标记做基本检查，不能据此保证全天都没有缺档。
 
-对应代码见 [timer.c · request_refresh L3–7](../src/scheduler/timer.c#L3-L7) · [timer.c · next_epg L13–25](../src/scheduler/timer.c#L13-L25) · [timer.c · scheduler L28–84](../src/scheduler/timer.c#L28-L84) · [parser.h · json_decode L32–141](../src/epg/parser.h#L32-L141) · [parser.h · xml_escape L199–222](../src/epg/parser.h#L199-L222)。
+对应代码见 [timer.c · request_refresh L3–7](../src/scheduler/timer.c#L3-L7) · [timer.c · next_epg L13–25](../src/scheduler/timer.c#L13-L25) · [timer.c · scheduler L28–87](../src/scheduler/timer.c#L28-L87) · [parser.h · json_decode L32–141](../src/epg/parser.h#L32-L141) · [parser.h · xml_escape L199–222](../src/epg/parser.h#L199-L222)。
 
 #### 家里有台标，一出门怎么只剩下台名了？
 
@@ -662,14 +670,14 @@ IPv4 和 IPv6 分开保存，避免把附有令牌的外网台标链接交给内
 
 | 选择         | 一张图怎样到达屏幕                     | 成本与限制                          |
 | ---------- | ----------------------------- | ------------------------------ |
-| `cache`，默认 | 第一次由网关下载。其他电视再要同一张图就从内存取      | 内外混用首选。按地址共享，最多 116 项，还受字节预算限制 |
+| `cache`，默认 | 第一次由网关下载。其他电视再要同一张图就从内存取      | 内外混用首选。按地址共享，最多 127 项，还受字节预算限制 |
 | `direct`   | 网关把原图片链接放进 M3U 和 XMLTV，由电视自己取 | 不存图。每台设备都要能到达专网，设置外部地址后禁止使用    |
 
-同一张图被两个频道共用时，用户看到两个台标，内存只保存一份。实测列表 118 路、去重后 116 张，图片本体共 1,482,293 字节，约 1.41 MiB。`logo_ready` 表示可以提供台标的频道数，`image_count` 是缓存中的图片数。直连时缓存为零可以是正常现象。
+同一张图被两个频道共用时，用户看到两个台标，内存只保存一份。v1.2.4 实测列表 118 路、去重后 116 张，图片本体共 1,482,293 字节，约 1.41 MiB。`logo_ready` 表示可以提供台标的频道数，`image_count` 是缓存中的图片数。直连时缓存为零可以是正常现象。
 
-缓存优先淘汰最近最少用的图。只有一个下载任务处理缓存未命中，图片刷新失败时优先保留旧图，等 `logo_retry` 后再尝试。下载单图上限 128 KiB。回复播放器时还有临时副本，所以 `logo_max_bytes` 不代表整个进程的上限。若预算小于一张图，该图可能无法进入缓存。
+缓存优先淘汰最近最少用的图。只有一个下载任务处理缓存未命中，图片刷新失败时优先保留旧图，等 `logo_retry` 后再尝试。下载单图上限 160 KiB，能够容纳功能测试1高清的 159,348 字节 PNG。回复播放器时还有临时副本，所以 `logo_max_bytes` 不代表整个进程的上限。若预算小于一张图，该图可能无法进入缓存。
 
-对应代码见 [logo.c · logo_address L29–37](../src/logo/logo.c#L29-L37) · [logo.c · logo_stats L59–77](../src/logo/logo.c#L59-L77) · [logo.c · serve_cached L80–99](../src/logo/logo.c#L80-L99) · [logo.c · load_image L100–144](../src/logo/logo.c#L100-L144) · [logo.c · logo_get L145–164](../src/logo/logo.c#L145-L164)。
+对应代码见 [logo.c · logo_address L29–37](../src/logo/logo.c#L29-L37) · [logo.c · logo_stats L59–77](../src/logo/logo.c#L59-L77) · [logo.c · serve_cached L80–99](../src/logo/logo.c#L80-L99) · [logo.c · load_image L100–145](../src/logo/logo.c#L100-L145) · [logo.c · logo_get L146–165](../src/logo/logo.c#L146-L165)。
 
 ### 六、哪些是我们做的，哪些用了现成的软件？
 
@@ -694,17 +702,18 @@ Git 子模块可以理解为在工程里附上两张软件的版本卡。卡上�
 
 上游编译清单还包含网页、管理状态、截图、M3U、EPG、HTTP 代理以及 FCC 快速换台、FEC 纠错、STUN 等代码。网关只向播放器开放自己定义的路径，不把上游任意路径或管理页面映射出来。内置频道表没有专门配置 FCC、FEC 或 STUN，不能据此宣称这些能力已在天津线路验收。上游内部的 picohttpparser 用于 HTTP 解析，hashmap 用于查表，MD5 可用于上游缓存标识。自研代码没有把它们用作运营商签名算法。
 
-对应代码见 [media.c · start_media L11–38](../src/stream/media.c#L11-L38) · [transport.c · open_source L40–164](../src/stream/transport.c#L40-L164) · [third_party/rtp2httpd/src/service.c L1262–1273](https://github.com/stackia/rtp2httpd/blob/ec7808b813d4595dff890713993bc46b82f72fc2/src/service.c#L1262-L1273) · [third_party/rtp2httpd/CMakeLists.txt L38–73](https://github.com/stackia/rtp2httpd/blob/ec7808b813d4595dff890713993bc46b82f72fc2/CMakeLists.txt#L38-L73) · [third_party/rtp2httpd/src/http.c L471–473](https://github.com/stackia/rtp2httpd/blob/ec7808b813d4595dff890713993bc46b82f72fc2/src/http.c#L471-L473) · [third_party/rtp2httpd/src/m3u.c L862–866](https://github.com/stackia/rtp2httpd/blob/ec7808b813d4595dff890713993bc46b82f72fc2/src/m3u.c#L862-L866)。
+对应代码见 [media.c · start_media L11–38](../src/stream/media.c#L11-L38) · [transport.c · open_source L40–167](../src/stream/transport.c#L40-L167) · [third_party/rtp2httpd/src/service.c L1262–1273](https://github.com/stackia/rtp2httpd/blob/ec7808b813d4595dff890713993bc46b82f72fc2/src/service.c#L1262-L1273) · [third_party/rtp2httpd/CMakeLists.txt L38–73](https://github.com/stackia/rtp2httpd/blob/ec7808b813d4595dff890713993bc46b82f72fc2/CMakeLists.txt#L38-L73) · [third_party/rtp2httpd/src/http.c L471–473](https://github.com/stackia/rtp2httpd/blob/ec7808b813d4595dff890713993bc46b82f72fc2/src/http.c#L471-L473) · [third_party/rtp2httpd/src/m3u.c L862–866](https://github.com/stackia/rtp2httpd/blob/ec7808b813d4595dff890713993bc46b82f72fc2/src/m3u.c#L862-L866)。
 
-五个本地补丁可以逐个打开核对。
+六个本地补丁可以逐个打开核对。
 
 1. `0001` 检查 ZX 标记、偏移 8 字节处的 TS 同步字节及 188 字节对齐，符合时移除 8 字节前缀。测试覆盖裸 ZX 和 RTP 内的 ZX。
 2. `0002` 把组播无数据等待从 1 秒改为 5 秒。测试副本中相应的客户端等待从 5 秒改为 9 秒，避免与服务端同时超时。
 3. `0003` 隐去命中 URL、查询串和部分敏感请求头特征的媒体日志。仍需把日志当作私有文件保管。
 4. `0004` 仅在路由器构建中把控制池上限从 4096 条降到 256 条，缩小理论容量。桌面保持上游值。
 5. `0005` 在 macOS 上给本机媒体套接字申请 128 KiB 发送缓冲。主程序也申请 128 KiB 接收缓冲，减少同一批视频被拆成多次传送的机会。系统拒绝请求时沿用系统值。
+6. `0006` 仅对标记为高清的 RTP 直播启用首包提前发送。主程序在本机媒体请求中加入 `X-Gateway-HD: 1`。新观众加入时先发第一份已排序的数据，随后恢复正常批量发送。已有观众和新观众仍共享同一条组播。
 
-对应代码见 [third_party/patches/rtp2httpd/0001-zx-frame.patch L1–41](../third_party/patches/rtp2httpd/0001-zx-frame.patch#L1-L41) · [third_party/patches/rtp2httpd/0002-multicast-timeout.patch L1–11](../third_party/patches/rtp2httpd/0002-multicast-timeout.patch#L1-L11) · [tests/media-timeout.patch L1–11](../tests/media-timeout.patch#L1-L11) · [third_party/patches/rtp2httpd/0003-log-redaction.patch L1–15](../third_party/patches/rtp2httpd/0003-log-redaction.patch#L1-L15) · [third_party/patches/rtp2httpd/0004-router-control-pool.patch L1–10](../third_party/patches/rtp2httpd/0004-router-control-pool.patch#L1-L10) · [third_party/patches/rtp2httpd/0005-macos-local-batch.patch L1–16](../third_party/patches/rtp2httpd/0005-macos-local-batch.patch#L1-L16)。
+对应代码见 [third_party/patches/rtp2httpd/0001-zx-frame.patch L1–41](../third_party/patches/rtp2httpd/0001-zx-frame.patch#L1-L41) · [third_party/patches/rtp2httpd/0002-multicast-timeout.patch L1–11](../third_party/patches/rtp2httpd/0002-multicast-timeout.patch#L1-L11) · [tests/media-timeout.patch L1–11](../tests/media-timeout.patch#L1-L11) · [third_party/patches/rtp2httpd/0003-log-redaction.patch L1–15](../third_party/patches/rtp2httpd/0003-log-redaction.patch#L1-L15) · [third_party/patches/rtp2httpd/0004-router-control-pool.patch L1–10](../third_party/patches/rtp2httpd/0004-router-control-pool.patch#L1-L10) · [third_party/patches/rtp2httpd/0005-macos-local-batch.patch L1–16](../third_party/patches/rtp2httpd/0005-macos-local-batch.patch#L1-L16) · [third_party/patches/rtp2httpd/0006-multicast-first-packet.patch L1–60](../third_party/patches/rtp2httpd/0006-multicast-first-packet.patch#L1-L60)。
 
 ##### 为什么回看已经连上了，播放器却还是黑屏？ZX 补丁做了什么？
 
@@ -749,7 +758,7 @@ Git 子模块可以理解为在工程里附上两张软件的版本卡。卡上�
 
 静态库里还有 `deflate`、`inflate` 和 `crc32` 等内部实现。网关在上述位置直接使用 gzip 接口，没有在自研节目单代码中直接调用 `compress`、`uncompress` 或 `inflateBack`。发布时保留 [rtp2httpd 许可](../LICENSES/rtp2httpd.txt)、[zlib 许可](../LICENSES/zlib.txt) 和相应源码、构建方式及补丁。
 
-对应代码见 [guide.c · from_days L115–173](../src/epg/guide.c#L115-L173) · [guide.c · inspect L175–205](../src/epg/guide.c#L175-L205) · [guide.c · guide_get L387–482](../src/epg/guide.c#L387-L482) · [third_party/zlib/zlib.h L1308](https://github.com/madler/zlib/blob/51b7f2abdade71cd9bb0e7a373ef2610ec6f9daf/zlib.h#L1308) · [third_party/zlib/zlib.h L1345](https://github.com/madler/zlib/blob/51b7f2abdade71cd9bb0e7a373ef2610ec6f9daf/zlib.h#L1345) · [third_party/zlib/zlib.h L1395](https://github.com/madler/zlib/blob/51b7f2abdade71cd9bb0e7a373ef2610ec6f9daf/zlib.h#L1395) · [third_party/zlib/zlib.h L1451](https://github.com/madler/zlib/blob/51b7f2abdade71cd9bb0e7a373ef2610ec6f9daf/zlib.h#L1451) · [third_party/zlib/zlib.h L1471](https://github.com/madler/zlib/blob/51b7f2abdade71cd9bb0e7a373ef2610ec6f9daf/zlib.h#L1471) · [third_party/zlib/zlib.h L1486](https://github.com/madler/zlib/blob/51b7f2abdade71cd9bb0e7a373ef2610ec6f9daf/zlib.h#L1486) · [third_party/zlib/zlib.h L1494](https://github.com/madler/zlib/blob/51b7f2abdade71cd9bb0e7a373ef2610ec6f9daf/zlib.h#L1494) · [third_party/zlib/zlib.h L1634](https://github.com/madler/zlib/blob/51b7f2abdade71cd9bb0e7a373ef2610ec6f9daf/zlib.h#L1634)。
+对应代码见 [guide.c · from_days L115–173](../src/epg/guide.c#L115-L173) · [guide.c · inspect L175–205](../src/epg/guide.c#L175-L205) · [guide.c · guide_get L427–530](../src/epg/guide.c#L427-L530) · [third_party/zlib/zlib.h L1308](https://github.com/madler/zlib/blob/51b7f2abdade71cd9bb0e7a373ef2610ec6f9daf/zlib.h#L1308) · [third_party/zlib/zlib.h L1345](https://github.com/madler/zlib/blob/51b7f2abdade71cd9bb0e7a373ef2610ec6f9daf/zlib.h#L1345) · [third_party/zlib/zlib.h L1395](https://github.com/madler/zlib/blob/51b7f2abdade71cd9bb0e7a373ef2610ec6f9daf/zlib.h#L1395) · [third_party/zlib/zlib.h L1451](https://github.com/madler/zlib/blob/51b7f2abdade71cd9bb0e7a373ef2610ec6f9daf/zlib.h#L1451) · [third_party/zlib/zlib.h L1471](https://github.com/madler/zlib/blob/51b7f2abdade71cd9bb0e7a373ef2610ec6f9daf/zlib.h#L1471) · [third_party/zlib/zlib.h L1486](https://github.com/madler/zlib/blob/51b7f2abdade71cd9bb0e7a373ef2610ec6f9daf/zlib.h#L1486) · [third_party/zlib/zlib.h L1494](https://github.com/madler/zlib/blob/51b7f2abdade71cd9bb0e7a373ef2610ec6f9daf/zlib.h#L1494) · [third_party/zlib/zlib.h L1634](https://github.com/madler/zlib/blob/51b7f2abdade71cd9bb0e7a373ef2610ec6f9daf/zlib.h#L1634)。
 
 ---
 
@@ -828,7 +837,7 @@ python3 tools/migrate.py --exe ./build/release/iptv-gateway -C "$HOME/.config/ip
 
 没有 Python 的路由器可先私下备份配置，再在 `/etc/iptv-gateway/user.conf` 末尾分别追加 `stbtype=` 和 `stb_ua=` 两行并填好值。保持目录权限 `0700`、文件权限 `0600`，执行 `iptv-gateway check -C /etc/iptv-gateway` 通过后再启动。
 
-对应代码见 [main.c · run L29–108](../src/main.c#L29-L108) · [server.c · control_request L225–261](../src/gateway/server.c#L225-L261) · [server.c · serve L282–408](../src/gateway/server.c#L282-L408) · [migrate.py · migrate_profile L18–37](../tools/migrate.py#L18-L37) · [migrate.py · upgrade L40–107](../tools/migrate.py#L40-L107)。
+对应代码见 [main.c · run L29–108](../src/main.c#L29-L108) · [server.c · control_request L227–263](../src/gateway/server.c#L227-L263) · [server.c · serve L284–410](../src/gateway/server.c#L284-L410) · [migrate.py · migrate_profile L18–37](../tools/migrate.py#L18-L37) · [migrate.py · upgrade L40–107](../tools/migrate.py#L40-L107)。
 
 #### macOS 和 Linux
 
@@ -941,7 +950,7 @@ lan=192.168.18.0/24
 
 两个地址族共用域名时，外部端口要在两边都可达。若只经 IPv6 后端回源，就配置对应的 `public_base6`。家庭公网地址变化时更新动态 DNS。共享公网 IPv4 没有入站映射时，本户只改端口转发可能仍不通。域名外面能用、屋里失败，要检查路由器回环和内网 DNS。高位端口不能代替访问控制。证书和转发示例见[快速上手](../README.md#公网访问域名和端口转发)。
 
-对应代码见 [config.c · valid_origin L266–311](../src/config/config.c#L266-L311) · [access.c · allowed L27–40](../src/auth/access.c#L27-L40) · [access.c · origin L78–121](../src/auth/access.c#L78-L121) · [config.c · valid_origin L266–311](../src/config/config.c#L266-L311) · [server.c · listener L175–208](../src/gateway/server.c#L175-L208) · [forward.py · forward L57–126](../tests/forward.py#L57-L126)。
+对应代码见 [config.c · valid_origin L266–311](../src/config/config.c#L266-L311) · [access.c · allowed L27–40](../src/auth/access.c#L27-L40) · [access.c · origin L78–121](../src/auth/access.c#L78-L121) · [config.c · valid_origin L266–311](../src/config/config.c#L266-L311) · [server.c · listener L177–210](../src/gateway/server.c#L177-L210) · [forward.py · forward L57–126](../tests/forward.py#L57-L126)。
 
 ### 八、两份配置逐项对照
 
@@ -969,13 +978,13 @@ lan=192.168.18.0/24
 
 | 参数与模板行 | 怎么选，影响什么 |
 |---|---|
-| [`host4` L5–7](../config/defaults.conf#L5-L7) | **家庭 IPv4 地址**  本机用 127.0.0.1。客厅电视也看，就填运行网关那台设备的固定内网地址，示例 host4=192.168.18.200。不要填电视、光猫或公网地址。 默认 `127.0.0.1`。无额外缓存。改成内网地址后监听所有 IPv4 接口，本机仍能用 127.0.0.1。 [server.c L175–208](../src/gateway/server.c#L175-L208) |
+| [`host4` L5–7](../config/defaults.conf#L5-L7) | **家庭 IPv4 地址**  本机用 127.0.0.1。客厅电视也看，就填运行网关那台设备的固定内网地址，示例 host4=192.168.18.200。不要填电视、光猫或公网地址。 默认 `127.0.0.1`。无额外缓存。改成内网地址后监听所有 IPv4 接口，本机仍能用 127.0.0.1。 [server.c L177–210](../src/gateway/server.c#L177-L210) |
 | [`lan` L9–11](../config/defaults.conf#L9-L11) | **家庭允许网段**  只在本机看保留默认。上例若子网掩码是 255.255.255.0，填 lan=192.168.18.0/24。只填一段，程序始终允许回环来源，不用再加 127。 默认 `127.0.0.0/8`。仅保存一个网段。它控制谁能访问，不能代替路由器的防火墙。 [access.c L27–40](../src/auth/access.c#L27-L40) |
-| [`host6` L13–15](../config/defaults.conf#L13-L15) | **IPv6 地址**  本机用 ::1。固定地址举例 2001:db8:18:7:1234:5678:9abc:def0，此时下面两项都留空。想自动寻找地址才清空本项。 默认 `::1`。无额外缓存。除 ::1 以外（包括留空）监听全部 IPv6 接口，播放请求都要令牌。 [server.c L175–208](../src/gateway/server.c#L175-L208) |
+| [`host6` L13–15](../config/defaults.conf#L13-L15) | **IPv6 地址**  本机用 ::1。固定地址举例 2001:db8:18:7:1234:5678:9abc:def0，此时下面两项都留空。想自动寻找地址才清空本项。 默认 `::1`。无额外缓存。除 ::1 以外（包括留空）监听全部 IPv6 接口，播放请求都要令牌。 [server.c L177–210](../src/gateway/server.c#L177-L210) |
 | [`interface` L17–19](../config/defaults.conf#L17-L19) | **自动选择 IPv6 的网卡**  仅在 host6 和 public_base6 都留空时筛选地址。Mac 例如 en0，路由器例如 br-lan，留空检查全部网卡。 默认 留空。只在生成地址时临时读取网卡列表。 [access.c L78–121](../src/auth/access.c#L78-L121) |
 | [`suffix6` L21–23](../config/defaults.conf#L21-L23) | **稳定 IPv6 后缀**  自动选址时可填设备地址最后四组，如 1234:5678:9abc:def0。前缀变化后仍按后半段找已有地址。固定地址不用填，自动模式留空则只找唯一稳定的 /128 地址。 默认 留空。无持久内存增量。 [access.c L78–121](../src/auth/access.c#L78-L121) |
-| [`port4` L25–27](../config/defaults.conf#L25-L27) | **IPv4 服务端口**  例如 31090，播放器中写 http://127.0.0.1:31090/playlist.m3u。 范围 1 至 65535。 默认 `31090`。每个入口使用一个监听套接字。 [server.c L175–208](../src/gateway/server.c#L175-L208) |
-| [`port6` L29–31](../config/defaults.conf#L29-L31) | **IPv6 服务端口**  例如 31096，必须和 port4 不同。所有请求需要令牌。 范围 1 至 65535。 默认 `31096`。每个入口使用一个监听套接字。 [server.c L175–208](../src/gateway/server.c#L175-L208) |
+| [`port4` L25–27](../config/defaults.conf#L25-L27) | **IPv4 服务端口**  例如 31090，播放器中写 http://127.0.0.1:31090/playlist.m3u。 范围 1 至 65535。 默认 `31090`。每个入口使用一个监听套接字。 [server.c L177–210](../src/gateway/server.c#L177-L210) |
+| [`port6` L29–31](../config/defaults.conf#L29-L31) | **IPv6 服务端口**  例如 31096，必须和 port4 不同。所有请求需要令牌。 范围 1 至 65535。 默认 `31096`。每个入口使用一个监听套接字。 [server.c L177–210](../src/gateway/server.c#L177-L210) |
 
 ##### 外部访问地址
 
@@ -988,16 +997,16 @@ lan=192.168.18.0/24
 
 | 参数与模板行 | 怎么选，影响什么 |
 |---|---|
-| [`channel_numbers` L41–43](../config/defaults.conf#L41-L43) | **遥控器显示号**  builtin 使用手抄机顶盒号表。天津卫视高清从 001 改到 801 可写 301:801。互换前两台写 301:002,302:001。冒号左边是平台号，右边是三位显示号。只改 tvg-chno，不改节目单和视频来源。 默认 `builtin`。配置最多 1023 字节，118 台的显示号表占 472 字节。播放器需支持 tvg-chno。 [tianjin.c L34–63](../src/platform/tianjin.c#L34-L63) |
+| [`channel_numbers` L41–43](../config/defaults.conf#L41-L43) | **遥控器显示号**  builtin 优先显示高清。广东卫视高清为 101，4K 为 8101。天津卫视高清保留 001，4K 从 030 改为 8030。自定义写 658:9001 或 301:002,302:001。左边是平台号，右边是三位或四位显示号。只改 tvg-chno，节目单和播放地址保持原样。 默认 `builtin`。配置最多 1023 字节，133 台的显示号表占 665 字节。播放器需支持 tvg-chno。 [tianjin.c L34–64](../src/platform/tianjin.c#L34-L64) |
 | [`runtime` L45–47](../config/defaults.conf#L45-L47) | **运行目录**  auto 让程序自动建目录。电脑放在当前配置目录下的 run，OpenWrt 放在 /tmp/iptv-gateway。指定位置可用 /tmp/iptv-test，勿用空格，多个实例要分开。 默认 `auto`。路由器只允许 /tmp 下一级独立内存目录，重启清空。刷新节目单时新旧文件短暂共存。 [config.c L346–442](../src/config/config.c#L346-L442) |
 
 ##### 并发与缓冲
 
 | 参数与模板行 | 怎么选，影响什么 |
 |---|---|
-| [`clients` L49–54](../config/defaults.conf#L49-L54) | **同时播放上限**  直播或回看每条连接占 1 路，分片下载可占多路。K2P B1 建议 2，兼做主路由时可降为 1。 范围 1 至 256。 桌面 `80`，路由器 `2` / `2` / `4`。每个活跃连接预留 256 KiB 线程栈地址空间，实际驻留按需增长，另计媒体和网络缓冲。macOS 每路本机视频中转请求收发缓冲各 128 KiB，实际占用由系统决定。 [server.c L282–408](../src/gateway/server.c#L282-L408) |
-| [`uhd_clients` L56–61](../config/defaults.conf#L56-L61) | **超高清连接上限**  包含在总路数内。按频道名中的 4K、8K、UHD 识别，0 表示只受总路数限制。单核路由器建议 1，超限返回 503。 范围 0 至 256。 桌面 `0`，路由器 `1` / `1` / `2`。仅增加一个计数器。Linux 本地媒体加速每路另占一对管道描述符和按需分配的内核管道缓冲，常见容量 64 KiB，取决于内核。 [src/gateway/server.c L139](../src/gateway/server.c#L139) |
-| [`aux_clients` L63–68](../config/defaults.conf#L63-L68) | **非播放连接余量**  给取台标、节目单和健康检查留位置，例如 4。总连接上限为 clients 加本项。 范围 2 至 32。 桌面 `24`，路由器 `4` / `6` / `8`。每增加 1 个活跃请求最多增加一个 256 KiB 线程栈预留。 [server.c L282–408](../src/gateway/server.c#L282-L408) |
+| [`clients` L49–54](../config/defaults.conf#L49-L54) | **同时播放上限**  直播或回看每条连接占 1 路，分片下载可占多路。K2P B1 建议 2，兼做主路由时可降为 1。 范围 1 至 256。 桌面 `80`，路由器 `2` / `2` / `4`。每个活跃连接预留 256 KiB 线程栈地址空间，实际驻留按需增长，另计媒体和网络缓冲。macOS 每路本机视频中转请求收发缓冲各 128 KiB，实际占用由系统决定。 [server.c L284–410](../src/gateway/server.c#L284-L410) |
+| [`uhd_clients` L56–61](../config/defaults.conf#L56-L61) | **超高清连接上限**  包含在总路数内。按频道名中的 4K、8K、UHD 识别，0 表示只受总路数限制。单核路由器建议 1，超限返回 503。 范围 0 至 256。 桌面 `0`，路由器 `1` / `1` / `2`。仅增加一个计数器。Linux 本地媒体加速每路另占一对管道描述符和按需分配的内核管道缓冲，常见容量 64 KiB，取决于内核。 [src/gateway/server.c L141](../src/gateway/server.c#L141) |
+| [`aux_clients` L63–68](../config/defaults.conf#L63-L68) | **非播放连接余量**  给取台标、节目单和健康检查留位置，例如 4。总连接上限为 clients 加本项。 范围 2 至 32。 桌面 `24`，路由器 `4` / `6` / `8`。每增加 1 个活跃请求最多增加一个 256 KiB 线程栈预留。 [server.c L284–410](../src/gateway/server.c#L284-L410) |
 | [`buffers` L70–75](../config/defaults.conf#L70-L75) | **媒体普通缓冲池条数**  例如 1024，网络波动容易卡顿时先检查资源再逐级调高。 范围 128 至 262144。 桌面 `65536`，路由器 `1024` / `2048` / `4096`。每工作进程普通池 1536 字节/条，1024 条上限 1.5 MiB。组播批量池另约 1.5 MiB，控制池和管理结构另计，按需增长。 [media.c L11–38](../src/stream/media.c#L11-L38) |
 | [`workers` L77–79](../config/defaults.conf#L77-L79) | **媒体工作进程数**  例如 1。小路由器保留 1 即可。 范围 1 至 32。 默认 `1`。每增加一个工作进程增加一套独立缓冲池和进程开销，路由器 1024 条档两池约 3 MiB，另计控制池约 384 KiB。 [media.c L11–38](../src/stream/media.c#L11-L38) |
 | [`max_files` L81–83](../config/defaults.conf#L81-L83) | **文件描述符目标上限**  例如 4096，用于打开文件和网络连接，受系统上限约束。 范围 128 至 1048576。 默认 `4096`。调整上限不会预分配等量文件，实际开销取决于系统和活跃连接。 [main.c L29–108](../src/main.c#L29-L108) |
@@ -1007,8 +1016,8 @@ lan=192.168.18.0/24
 
 | 参数与模板行 | 怎么选，影响什么 |
 |---|---|
-| [`timeout` L92–94](../config/defaults.conf#L92-L94) | **网络读写超时秒数**  例如 12。线路慢时可适当延长。 范围 1 至 180。 默认 `12`。不增加单次缓冲，延长慢连接持有内存的时间。 [transport.c L40–164](../src/stream/transport.c#L40-L164) |
-| [`refresh` L96–98](../config/defaults.conf#L96-L98) | **频道刷新间隔秒数**  例如 21600 等于 6 小时，无人观看也会刷新。 范围 1 至 604800。 默认 `21600`。刷新时新旧目录短暂共存，索引下载最多 1 MiB，缩短间隔增加网络和 CPU 开销。 [timer.c L28–84](../src/scheduler/timer.c#L28-L84) |
+| [`timeout` L92–94](../config/defaults.conf#L92-L94) | **网络读写超时秒数**  例如 12。线路慢时可适当延长。 范围 1 至 180。 默认 `12`。不增加单次缓冲，延长慢连接持有内存的时间。 [transport.c L40–167](../src/stream/transport.c#L40-L167) |
+| [`refresh` L96–98](../config/defaults.conf#L96-L98) | **频道刷新间隔秒数**  例如 21600 等于 6 小时，无人观看也会刷新。 范围 1 至 604800。 默认 `21600`。刷新时新旧目录短暂共存，索引下载最多 1 MiB，缩短间隔增加网络和 CPU 开销。 [timer.c L28–87](../src/scheduler/timer.c#L28-L87) |
 | [`net_retry` L100–102](../config/defaults.conf#L100-L102) | **网络失败重试秒数**  例如 60，失败后等一分钟再试。鉴权时遇到网络故障也用这个间隔。 范围 1 至 86400。 默认 `60`。不额外分配常驻缓存。 [timer.c L8–12](../src/scheduler/timer.c#L8-L12) |
 | [`operator_retry` L104–106](../config/defaults.conf#L104-L106) | **挑战鉴权被拒后的重试秒数**  例如 900，运营商明确拒绝后等 15 分钟，不要频繁尝试登录。 范围 1 至 86400。 默认 `900`。失败重试只保留状态，不保存额外请求内容。 [auth.c L1031–1113](../src/archive/auth.c#L1031-L1113) |
 
@@ -1017,9 +1026,9 @@ lan=192.168.18.0/24
 | 参数与模板行 | 怎么选，影响什么 |
 |---|---|
 | [`logo_mode` L108–110](../config/defaults.conf#L108-L110) | **台标显示方式**  只选一种。家里和外面都看，保留 cache，网关按需把图片放在内存里。仅在家看且所有播放器都能直接访问专网图片，才选 direct，同时留空 public_base4 和 public_base6。 默认 `cache`。cache 的图片总量受下一项限制。direct 不缓存图片。两种方式都不把图片写入闪存。 [logo.c L29–37](../src/logo/logo.c#L29-L37) |
-| [`logo_max_bytes` L112–117](../config/defaults.conf#L112-L117) | **台标缓存上限字节数**  cache 模式保存的图片合计不超过此值，超出按最久未用淘汰。 范围 65536 至 33554432。 桌面 `2097152`，路由器 `524288` / `2097152` / `2097152`。本次 118 个频道共用 116 张图，约 1.41 MiB。64 MiB 档建议 524288 字节，放不下的图按需重新获取。 [logo.c L100–144](../src/logo/logo.c#L100-L144) |
-| [`logo_ttl` L119–121](../config/defaults.conf#L119-L121) | **台标有效期秒数**  例如 86400 为一天。到期后下次使用才重新获取，direct 忽略。 范围 60 至 604800。 默认 `86400`。不额外预分配图片，更新时临时保留旧图，单次下载最多另占 128 KiB。 [logo.c L100–144](../src/logo/logo.c#L100-L144) |
-| [`logo_retry` L123–125](../config/defaults.conf#L123-L125) | **台标失败重试间隔秒数**  例如 300 等于 5 分钟，间隔内优先用上次成功的图片。 范围 1 至 86400。 默认 `300`。失败计时随缓存条目保存。 [logo.c L100–144](../src/logo/logo.c#L100-L144) |
+| [`logo_max_bytes` L112–117](../config/defaults.conf#L112-L117) | **台标缓存上限字节数**  cache 模式保存的图片合计不超过此值，超出按最久未用淘汰。 范围 65536 至 33554432。 桌面 `2097152`，路由器 `524288` / `2097152` / `2097152`。133 个频道的内置台标按地址去重后有 127 张，实际占用受字节上限约束。64 MiB 档建议 524288 字节，放不下的图按需重新获取。 [logo.c L100–145](../src/logo/logo.c#L100-L145) |
+| [`logo_ttl` L119–121](../config/defaults.conf#L119-L121) | **台标有效期秒数**  例如 86400 为一天。到期后下次使用才重新获取，direct 忽略。 范围 60 至 604800。 默认 `86400`。不额外预分配图片，更新时临时保留旧图，单次下载最多另占 160 KiB。 [logo.c L100–145](../src/logo/logo.c#L100-L145) |
+| [`logo_retry` L123–125](../config/defaults.conf#L123-L125) | **台标失败重试间隔秒数**  例如 300 等于 5 分钟，间隔内优先用上次成功的图片。 范围 1 至 86400。 默认 `300`。失败计时随缓存条目保存。 [logo.c L100–145](../src/logo/logo.c#L100-L145) |
 
 ##### 节目表
 
@@ -1027,7 +1036,7 @@ lan=192.168.18.0/24
 |---|---|
 | [`epg_hour` L127–129](../config/defaults.conf#L127-L129) | **节目单更新时间的小时**  例如 4，配合下一项表示凌晨四点半。 范围 0 至 23。 默认 `4`。更新时 gzip 新旧文件短暂共存，建议避开观看高峰。压缩响应按 IPv4、IPv6 各缓存一份，桌面版每份最多 2 MiB，128/256 MiB 路由器每份最多 1 MiB，64 MiB 档不缓存。更新时正在发送的旧副本可短暂保留。 [timer.c L13–25](../src/scheduler/timer.c#L13-L25) |
 | [`epg_minute` L131–133](../config/defaults.conf#L131-L133) | **节目单更新时间的分钟**  例如 30，与上一项一起使用。 范围 0 至 59。 默认 `30`。时间本身无额外内存开销。 [timer.c L13–25](../src/scheduler/timer.c#L13-L25) |
-| [`epg_retry` L135–137](../config/defaults.conf#L135-L137) | **节目单失败重试秒数**  例如 600 表示等 10 分钟。 范围 1 至 86400。 默认 `600`。间隔过短增加网络和 CPU 开销。 [timer.c L28–84](../src/scheduler/timer.c#L28-L84) |
+| [`epg_retry` L135–137](../config/defaults.conf#L135-L137) | **节目单失败重试秒数**  例如 600 表示等 10 分钟。 范围 1 至 86400。 默认 `600`。间隔过短增加网络和 CPU 开销。 [timer.c L28–87](../src/scheduler/timer.c#L28-L87) |
 | [`epg_deadline` L139–141](../config/defaults.conf#L139-L141) | **单次节目单更新期限秒数**  例如 900 表示 15 分钟，超期保留原节目单。 范围 1 至 7200。 默认 `900`。限制更新工作区占用时长。 [guide.c L115–173](../src/epg/guide.c#L115-L173) |
 | [`epg_days_back` L143–145](../config/defaults.conf#L143-L145) | **过去几天的节目单**  例如 7，可浏览过去七天的节目。减少天数会缩短可选回看范围，各档推荐 7 天。 范围 0 至 30。 默认 `7`。每减少一天约省 50 KiB 压缩缓存。未来 1/2/3 天时，7 天约 480/524/564 KiB，3 天约 284/324/368 KiB，1 天约 180/224/264 KiB。 [guide.c L115–173](../src/epg/guide.c#L115-L173) |
 | [`epg_days_ahead` L147–152](../config/defaults.conf#L147-L152) | **提前几天预告**  例如 1 可查看明天节目。小路由器优先缩短预告。 范围 0 至 30。 桌面 `3`，路由器 `1` / `2` / `3`。历史 7 天时，预告从 3 天换到 1 天约省 84 KiB，减少两天的抓取量。 [guide.c L115–173](../src/epg/guide.c#L115-L173) |
@@ -1101,6 +1110,31 @@ Linux 上，网关先按原规则检查请求地址、HTTP 响应和首个 188 �
 
 每秒收到的视频差不多，CPU 多用了约 3.45 个百分点。网关主进程本身占约 2.08%，媒体进程改用本机套接字后也有额外开销。这里比较的是两条传输路径，不能据此推算完整版本之间的差距，也不能直接乘以 80 预测多路回看。Mac 仍可尝试减少读写次数和进程间传递，改动时要一起测首画面等待时间、低码率节目和中途断开。直接开放媒体端口会绕开网关的访问检查与并发控制，用户无需这样配置。
 
+#### 为什么首包到了，电视还没出画？
+
+播放器先要知道这条流里哪一路是视频，再找到可以独立解码的画面。以前第一批画面数据也要等到凑足一批才发。现在高清新观众加入时，媒体进程先送出第一份排好顺序的数据。网关把响应头和通过校验的首个 188 字节 TS 包一起发出。原来的 RTP 排序、后续批量转发和 Linux 的 `splice` 仍然使用。首包提早到达后，播放器仍可能要等下一次关键帧。没有为此预拉相邻频道，也没有增加视频缓存。
+
+对应代码见 [third_party/patches/rtp2httpd/0006-multicast-first-packet.patch L1–60](../third_party/patches/rtp2httpd/0006-multicast-first-packet.patch#L1-L60) · [transport.c · relay L283–324](../src/stream/transport.c#L283-L324)。
+
+2026 年 12 月 25 日在 Mac 上用独立进程交替测试 v1.2.4 和所有频道都提前发送首包的试验版本。每版每个频道各开 30 次真实组播，120 次均返回 HTTP 200，按 188 字节检查 TS 同步通过。下表从发起请求开始计时，关键帧取 FFprobe 标记的首个视频关键包在接收数据中的位置。
+
+| 频道 | 首包中位数 | 首包第 95 百分位 | 关键包中位数 | 直播速率中位数 |
+| --- | ---: | ---: | ---: | ---: |
+| 301 高清 | 59 → 14 毫秒 | 71 → 39 毫秒 | 576 → 728 毫秒 | 9.81 → 9.79 Mbps |
+| 658 4K | 18 → 7 毫秒 | 25 → 24 毫秒 | 963 → 781 毫秒 | 39.87 → 39.88 Mbps |
+
+另外用 FFmpeg 默认探测参数，每版每台各解码首帧 4 次。高清用时中位数约 5.22 → 5.29 秒，4K 约 2.73 → 4.30 秒。短测中 4K 有变慢的现象，不能据此推断电视出画速度。4K 每版另测三次，每次 10 秒，网关和媒体进程总 CPU 时间折合单核约 2.97% → 3.06%。K2P B1 已交叉编译，真机开销待测。
+
+**高清直播复测。** 由于 4K 短测出现变慢，现按频道名中的“高清”、HD 或 1080 识别高清直播，排除 4K、8K 和 UHD。301、302、313 三个频道交替试播，每版共 10 次。首包中位数从 58 毫秒降到 12 毫秒，直播速率约 9.9 Mbps。K2P B1 交叉编译通过，真机仍需测试。
+
+**播放器探测时间。** 以 FFmpeg 为例，刚加入组播时可能还没收到 H.264 解码所需的参数。用 `-f mpegts -probesize 2000000 -analyzeduration 1000000` 时，三台高清频道每版测 30 次，v1.2.4 有 8 次失败，高清测试版有 12 次失败。扩大到 `-f mpegts -probesize 4000000 -analyzeduration 2000000` 后，v1.2.4 的 12 次和高清测试版的 18 次均成功。参数放在 `-i` 之前，只适用于已知是 MPEG-TS 的直播。前者单位为字节，后者为微秒，两项限制的是播放器探测范围。
+
+中央-5+ 高清（318）用 v1.2.4 做四次对照。FFmpeg 默认探测解出首帧约需 5.51 秒，使用 400 万字节、2 秒的设置约需 2.44 秒。这里测的是本机解码，手机外网还受播放缓冲和网络波动影响。功能测试3-4K低（986）实测也是 H.264 1920×1080，是否启用高清首包处理仍按频道名判断。
+
+对应代码见 [server.c · handle L69–166](../src/gateway/server.c#L69-L166) · [transport.c · open_source L40–167](../src/stream/transport.c#L40-L167) · [transport.c · relay L283–324](../src/stream/transport.c#L283-L324)。
+
+同一份真实节目单在本机测试中，首次请求仍需传输完整内容。缓存命中时，支持条件请求的播放器收到 `304`，响应体从 639,232 字节降到 0。播放器是否省去再次导入，取决于它如何处理这个响应。
+
 #### 调整本机视频缓冲、复用压缩结果后快了多少？
 
 同一台 M1 上，系统默认的本机流式套接字收发缓冲各是 8 KiB，媒体进程一批数据最高可达 64 KiB。现在仅对 macOS 的本机媒体连接请求收发各 128 KiB。按请求值相加，每路比原先多 240 KiB 的缓冲额度，80 路约多 18.75 MiB。系统实际分配量随负载变化。首包仍检查 188 字节，未调大播放器每次等待读取的数据量，也没有增开端口。
@@ -1121,7 +1155,7 @@ Linux 上，网关先按原规则检查请求地址、HTTP 响应和首个 188 �
 
 这轮 4K 直播的服务端 CPU 时间约少了 20%，高清变化很小。4K 首包均值多约 2 毫秒，样本不足以判定启动延迟有稳定变化。节目单测试逐批核对压缩结果并解压对照 XML。另用一份压缩后超过 2 MiB 的测试节目单核对超限传输。短测不能推算多路长期满载表现。
 
-对应代码见 [transport.c · open_source L40–164](../src/stream/transport.c#L40-L164) · [third_party/patches/rtp2httpd/0005-macos-local-batch.patch L1–16](../third_party/patches/rtp2httpd/0005-macos-local-batch.patch#L1-L16) · [guide.c · guide_get L387–482](../src/epg/guide.c#L387-L482)。
+对应代码见 [transport.c · open_source L40–167](../src/stream/transport.c#L40-L167) · [third_party/patches/rtp2httpd/0005-macos-local-batch.patch L1–16](../third_party/patches/rtp2httpd/0005-macos-local-batch.patch#L1-L16) · [guide.c · guide_get L427–530](../src/epg/guide.c#L427-L530)。
 
 **实际录制是否受影响？** 停用独立的旧服务后，用 tv-recorder 同时下载同一时段的 301 和 658 回看。两次分别耗时 22.64 秒和 22.63 秒，高清文件均为 23,628,216 字节，4K 文件均为 69,196,220 字节，两路均解出视频帧。测试使用临时目录，未触发上传。部署后首轮 301 的 IPv4 直播收到 503，单独重试成功，完整双栈直播和回看复测 8 项通过。此前基线也观察到同样现象，首次组播收包仍需跟踪。
 
@@ -1135,7 +1169,7 @@ Linux 上，网关先按原规则检查请求地址、HTTP 响应和首个 188 �
 | 鉴权、回看目录和录制 | 登录线程等待定时唤醒，回看目录逐台查询。保留网络失败 60 秒、平台拒绝 900 秒的重试间隔。录制任务分批启动，先减每个任务的分片数，避免同时向平台索取过多回看地址。 |
 | 取节目单时切台失败 | `aux_clients` 只抬高总连接上限，节目单和台标也可能占满全部连接。降低它不能单独限制压缩任务。现有并发限制按路数和频道名判断，不会依据 CPU 占用自动降载。 |
 
-对应代码见 [timer.c · scheduler L28–84](../src/scheduler/timer.c#L28-L84) · [guide.c · from_days L115–173](../src/epg/guide.c#L115-L173) · [logo.c · logo_get L145–164](../src/logo/logo.c#L145-L164) · [auth.c · auth_worker L1031–1113](../src/archive/auth.c#L1031-L1113) · [catchup.c · archive_worker L198–244](../src/archive/catchup.c#L198-L244) · [server.c · serve L282–408](../src/gateway/server.c#L282-L408)。
+对应代码见 [timer.c · scheduler L28–87](../src/scheduler/timer.c#L28-L87) · [guide.c · from_days L115–173](../src/epg/guide.c#L115-L173) · [logo.c · logo_get L146–165](../src/logo/logo.c#L146-L165) · [auth.c · auth_worker L1031–1113](../src/archive/auth.c#L1031-L1113) · [catchup.c · archive_worker L198–244](../src/archive/catchup.c#L198-L244) · [server.c · serve L284–410](../src/gateway/server.c#L284-L410)。
 
 **下一步优先测什么？** 先在真机同时播放 4K、打开节目单并切台，记录每秒吞吐、CPU 空闲、软中断和切台时间。若多份节目单同时压缩造成卡顿，优先单独限制并行压缩数，给播放留连接。64 MiB 档仍建议错开客户端更新。回看目录、频道号和播放列表也有重复查表，但 118 个频道的规模下应先测量再引入索引。
 
@@ -1143,7 +1177,7 @@ Linux 上，网关先按原规则检查请求地址、HTTP 响应和首个 188 �
 
 录制器的播放列表、地址重写和节目单要指向同一个网关。使用本机默认 IPv4 时分别填写 `http://127.0.0.1:31090/playlist.m3u?v=2`、`127.0.0.1:31090`、`http://127.0.0.1:31090/epgiptv.gz`。
 
-对应代码见 [transport.c · relay_local_splice L235–277](../src/stream/transport.c#L235-L277) · [transport.c · relay L280–317](../src/stream/transport.c#L280-L317) · [server.c · handle L69–164](../src/gateway/server.c#L69-L164) · [guide.c · guide_get L387–482](../src/epg/guide.c#L387-L482)。
+对应代码见 [transport.c · relay_local_splice L238–280](../src/stream/transport.c#L238-L280) · [transport.c · relay L283–324](../src/stream/transport.c#L283-L324) · [server.c · handle L69–166](../src/gateway/server.c#L69-L166) · [guide.c · guide_get L427–530](../src/epg/guide.c#L427-L530)。
 
 #### 客厅看直播，卧室看回放，路由器得记住多少东西？
 
@@ -1160,7 +1194,7 @@ Linux 上，网关先按原规则检查请求地址、HTTP 响应和首个 188 �
 
 每条普通缓冲是 1536 字节。64 MiB 档按 `1024 × 1536` 得到 1,572,864 字节。批量池每块 65,536 字节，最多 `max(4, 普通池字节数整除 65536)` 块，该档共 24 块。控制池另计 `256 × 1536 = 384 KiB`。桌面控制池上限 6 MiB。每增加一个工作进程，都增加一套池。元数据、套接字、线程栈、压缩工作区以及其他系统服务仍需内存。每连接的 256 KiB 是线程栈预留空间，不能直接当成物理内存已用量。
 
-对应代码见 [server.c · serve L282–408](../src/gateway/server.c#L282-L408) · [third_party/rtp2httpd/src/buffer_pool.h L9–24](https://github.com/stackia/rtp2httpd/blob/ec7808b813d4595dff890713993bc46b82f72fc2/src/buffer_pool.h#L9-L24) · [third_party/rtp2httpd/src/buffer_pool.c L291–298](https://github.com/stackia/rtp2httpd/blob/ec7808b813d4595dff890713993bc46b82f72fc2/src/buffer_pool.c#L291-L298) · [third_party/rtp2httpd/src/send_queue.c L48–62](https://github.com/stackia/rtp2httpd/blob/ec7808b813d4595dff890713993bc46b82f72fc2/src/send_queue.c#L48-L62)。
+对应代码见 [server.c · serve L284–410](../src/gateway/server.c#L284-L410) · [third_party/rtp2httpd/src/buffer_pool.h L9–24](https://github.com/stackia/rtp2httpd/blob/ec7808b813d4595dff890713993bc46b82f72fc2/src/buffer_pool.h#L9-L24) · [third_party/rtp2httpd/src/buffer_pool.c L291–298](https://github.com/stackia/rtp2httpd/blob/ec7808b813d4595dff890713993bc46b82f72fc2/src/buffer_pool.c#L291-L298) · [third_party/rtp2httpd/src/send_queue.c L48–62](https://github.com/stackia/rtp2httpd/blob/ec7808b813d4595dff890713993bc46b82f72fc2/src/send_queue.c#L48-L62)。
 
 #### 把七天节目单缩成三天，值得吗？
 
@@ -1416,7 +1450,7 @@ IPv6 使用 `http://[::1]:31096/playlist.m3u?token=你的家庭令牌`，从本�
 | `src/gateway/server.c`      | 双栈监听、请求分发、并发控制和状态接口         |
 | `src/logo/logo.c`           | 台标直连地址生成、内存缓存和图片响应          |
 | `src/platform/platform.h`   | 天津联通业务数据结构与平台接口             |
-| `src/platform/stations.inc` | 内置频道映射，包括平台号、显示号、节目单编号和直播数据 |
+| `src/platform/stations.inc` | 内置频道映射，包括平台号、显示号、固定节目单标识和直播数据 |
 | `src/platform/tianjin.c`    | 天津联通平台入口、频道索引解析和显示号覆盖       |
 | `src/playlist/playlist.c`   | M3U 输出、回看标签及直播或回看媒体目标选择     |
 | `src/scheduler/timer.c`     | 频道目录和节目单的后台刷新计划             |
@@ -1441,6 +1475,7 @@ IPv6 使用 `http://[::1]:31096/playlist.m3u?token=你的家庭令牌`，从本�
 | `third_party/patches/rtp2httpd/0003-log-redaction.patch`       | 限制媒体日志中的敏感请求信息                |
 | `third_party/patches/rtp2httpd/0004-router-control-pool.patch` | 降低路由器媒体控制缓冲的分配开销              |
 | `third_party/patches/rtp2httpd/0005-macos-local-batch.patch` | macOS 本机视频发送缓冲 |
+| `third_party/patches/rtp2httpd/0006-multicast-first-packet.patch` | 高清组播新观众加入时先发送第一份有序数据 |
 
 ### 构建与验收代码
 

@@ -242,6 +242,7 @@ static int guide_header(int fd, bool gzip) {
 typedef struct {
   unsigned refs;
   size_t size;
+  char etag[48];
   unsigned char data[];
 } Body;
 typedef struct {
@@ -256,8 +257,47 @@ static void release_body(Body *body) {
   if (body && !--body->refs)
     free(body);
 }
-static void send_body(int fd, Slot *slot, Body *body) {
-  if (!guide_header(fd, true))
+// GET uses weak comparison. Only inspect complete header lines, never the URL.
+static bool matches_etag(const char *headers, const char *etag) {
+  const char *line = strstr(headers, "\r\n");
+  while (line && line[2] != '\r') {
+    line += 2;
+    const char *end = strstr(line, "\r\n");
+    if (!end)
+      break;
+    if (!strncasecmp(line, "If-None-Match:", 14)) {
+      const char *p = line + 14;
+      while (p < end) {
+        p += strspn(p, " \t,");
+        if (p >= end)
+          break;
+        if (*p == '*')
+          return true;
+        if (!strncmp(p, "W/", 2))
+          p += 2;
+        if (*p != '"')
+          break;
+        const char *close = strchr(p + 1, '"');
+        if (!close || close >= end)
+          break;
+        if ((size_t)(close + 1 - p) == strlen(etag) && !memcmp(p, etag, strlen(etag)))
+          return true;
+        p = close + 1;
+      }
+    }
+    line = end;
+  }
+  return false;
+}
+static void send_body(int fd, Slot *slot, Body *body, const char *headers) {
+  bool unchanged = matches_etag(headers, body->etag);
+  char head[256];
+  int n = fmt(head, sizeof head,
+              "HTTP/1.1 %s\r\nETag: W/%s\r\nCache-Control: private, no-cache\r\n"
+              "Connection: close\r\n\r\n",
+              unchanged ? "304 Not Modified" : "200 OK\r\nContent-Type: application/gzip",
+              body->etag);
+  if (n > 0 && !write_all(fd, head, n) && !unchanged)
     write_all(fd, body->data, body->size);
   pthread_mutex_lock(&slot->lock);
   release_body(body);
@@ -384,7 +424,10 @@ static int render_guide(Output *out, gzFile f, const char *host,
   }
 }
 
-void guide_get(int fd, bool gzip, bool v6) {
+void guide_get(int fd, bool gzip, bool v6, const char *headers) {
+#ifndef GUIDE_LIMIT
+  (void)headers;
+#endif
   char host[320];
   if (origin(v6, host, sizeof host) < 0) {
     error_response(fd, 503);
@@ -403,7 +446,7 @@ void guide_get(int fd, bool gzip, bool v6) {
       Body *hit = slot->body;
       hit->refs++;
       pthread_mutex_unlock(&slot->lock);
-      send_body(fd, slot, hit);
+      send_body(fd, slot, hit, headers);
       return;
     }
     release_body(slot->body);
@@ -440,12 +483,17 @@ void guide_get(int fd, bool gzip, bool v6) {
       Slot *slot = out.slot;
       Body *small = realloc(out.body, sizeof(Body) + out.body->size);
       Body *body = small ? small : out.body;
+      // Use the rendered bytes, including the family-specific icon links.
+      // A catalogue refresh that leaves the document identical keeps its tag.
+      fmt(body->etag, sizeof body->etag, "\"%zx-%08lx-%08lx\"", body->size,
+          crc32(0, body->data, (uInt)body->size),
+          adler32(1, body->data, (uInt)body->size));
       body->refs = 2;
       slot->body = body;
       slot->revision = revision;
       strcpy(slot->host, host);
       pthread_mutex_unlock(&slot->lock);
-      send_body(fd, slot, body);
+      send_body(fd, slot, body, headers);
       goto done;
     }
     free(out.body);
