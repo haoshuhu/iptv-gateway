@@ -39,8 +39,7 @@
    } else {
      session->packet_next = source->packet_subscribers;
      source->packet_subscribers = session;
-@@ -689,13 +693,16 @@
-   }
+@@ -690,12 +694,15 @@
    if (!source->batch) {
      /* Keep forwarding when slow viewers pin the bounded batch pool. */
 -    mcast_source_fanout(source, packet, source->packet_type, 0);

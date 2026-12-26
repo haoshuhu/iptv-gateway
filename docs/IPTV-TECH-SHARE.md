@@ -713,7 +713,7 @@ Git 子模块可以理解为在工程里附上两张软件的版本卡。卡上�
 5. `0005` 在 macOS 上给本机媒体套接字申请 128 KiB 发送缓冲。主程序也申请 128 KiB 接收缓冲，减少同一批视频被拆成多次传送的机会。系统拒绝请求时沿用系统值。
 6. `0006` 仅对标记为高清的 RTP 直播启用首包提前发送。主程序在本机媒体请求中加入 `X-Gateway-HD: 1`。新观众加入时先发第一份已排序的数据，随后恢复正常批量发送。已有观众和新观众仍共享同一条组播。
 
-对应代码见 [third_party/patches/rtp2httpd/0001-zx-frame.patch L1–41](../third_party/patches/rtp2httpd/0001-zx-frame.patch#L1-L41) · [third_party/patches/rtp2httpd/0002-multicast-timeout.patch L1–11](../third_party/patches/rtp2httpd/0002-multicast-timeout.patch#L1-L11) · [tests/media-timeout.patch L1–11](../tests/media-timeout.patch#L1-L11) · [third_party/patches/rtp2httpd/0003-log-redaction.patch L1–15](../third_party/patches/rtp2httpd/0003-log-redaction.patch#L1-L15) · [third_party/patches/rtp2httpd/0004-router-control-pool.patch L1–10](../third_party/patches/rtp2httpd/0004-router-control-pool.patch#L1-L10) · [third_party/patches/rtp2httpd/0005-macos-local-batch.patch L1–16](../third_party/patches/rtp2httpd/0005-macos-local-batch.patch#L1-L16) · [third_party/patches/rtp2httpd/0006-multicast-first-packet.patch L1–60](../third_party/patches/rtp2httpd/0006-multicast-first-packet.patch#L1-L60)。
+对应代码见 [third_party/patches/rtp2httpd/0001-zx-frame.patch L1–41](../third_party/patches/rtp2httpd/0001-zx-frame.patch#L1-L41) · [third_party/patches/rtp2httpd/0002-multicast-timeout.patch L1–11](../third_party/patches/rtp2httpd/0002-multicast-timeout.patch#L1-L11) · [tests/media-timeout.patch L1–11](../tests/media-timeout.patch#L1-L11) · [third_party/patches/rtp2httpd/0003-log-redaction.patch L1–15](../third_party/patches/rtp2httpd/0003-log-redaction.patch#L1-L15) · [third_party/patches/rtp2httpd/0004-router-control-pool.patch L1–10](../third_party/patches/rtp2httpd/0004-router-control-pool.patch#L1-L10) · [third_party/patches/rtp2httpd/0005-macos-local-batch.patch L1–16](../third_party/patches/rtp2httpd/0005-macos-local-batch.patch#L1-L16) · [third_party/patches/rtp2httpd/0006-multicast-first-packet.patch L1–59](../third_party/patches/rtp2httpd/0006-multicast-first-packet.patch#L1-L59)。
 
 ##### 为什么回看已经连上了，播放器却还是黑屏？ZX 补丁做了什么？
 
@@ -1114,7 +1114,7 @@ Linux 上，网关先按原规则检查请求地址、HTTP 响应和首个 188 �
 
 播放器先要知道这条流里哪一路是视频，再找到可以独立解码的画面。以前第一批画面数据也要等到凑足一批才发。现在高清新观众加入时，媒体进程先送出第一份排好顺序的数据。网关把响应头和通过校验的首个 188 字节 TS 包一起发出。原来的 RTP 排序、后续批量转发和 Linux 的 `splice` 仍然使用。首包提早到达后，播放器仍可能要等下一次关键帧。没有为此预拉相邻频道，也没有增加视频缓存。
 
-对应代码见 [third_party/patches/rtp2httpd/0006-multicast-first-packet.patch L1–60](../third_party/patches/rtp2httpd/0006-multicast-first-packet.patch#L1-L60) · [transport.c · relay L283–324](../src/stream/transport.c#L283-L324)。
+对应代码见 [third_party/patches/rtp2httpd/0006-multicast-first-packet.patch L1–59](../third_party/patches/rtp2httpd/0006-multicast-first-packet.patch#L1-L59) · [transport.c · relay L283–324](../src/stream/transport.c#L283-L324)。
 
 2026 年 12 月 25 日在 Mac 上用独立进程交替测试 v1.2.4 和所有频道都提前发送首包的试验版本。每版每个频道各开 30 次真实组播，120 次均返回 HTTP 200，按 188 字节检查 TS 同步通过。下表从发起请求开始计时，关键帧取 FFprobe 标记的首个视频关键包在接收数据中的位置。
 
