@@ -11,6 +11,7 @@ void auth_start(void);
 void auth_stop(void);
 bool auth_ready(void);
 bool auth_ever_ready(void);
+// Zero while there is no usable session.
 unsigned long auth_session_version(void);
 void auth_health(Health *h);
 int auth_des_selftest(void);
