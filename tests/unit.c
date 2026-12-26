@@ -69,6 +69,8 @@ int main(void) {
   strcpy(cfg.host4, "127.0.0.1");
   cfg.port4 = 31090;
   catalog = list;
+  state.guide_crc = 0x1a2b3c4dU;
+  state.guide_bytes = 0x56789ULL;
   playlist_get(fileno(playlist), false);
   catalog = NULL;
   rewind(playlist);
@@ -77,6 +79,10 @@ int main(void) {
   first[n] = 0;
   fclose(playlist);
   assert(strstr(first, "tvg-id=\"001\" tvg-chno=\"002\""));
+  assert(strstr(first, "url-tvg=\"http://127.0.0.1:31090/epgiptv.gz?"
+                       "v=1a2b3c4d-56789\""));
+  assert(strstr(first, "x-tvg-url=\"http://127.0.0.1:31090/epgiptv.gz?"
+                        "v=1a2b3c4d-56789\""));
   assert(strstr(first, "/tv?ch=301\n"));
   strcpy(cfg.channel_numbers, "builtin");
   assert(!configure_numbers());

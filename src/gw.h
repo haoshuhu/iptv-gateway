@@ -103,6 +103,8 @@ typedef struct {
   int auth_state, auth_ready, auth_since, auth_checks;
   int v6_listening;
   uint64_t guide_revision;
+  uint32_t guide_crc;
+  uint64_t guide_bytes;
   time_t started, synced, epg_at;
 } Health;
 extern Settings cfg;

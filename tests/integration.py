@@ -7,6 +7,7 @@ import http.client
 import http.server
 import json
 import os
+import re
 import signal
 import socket
 import subprocess
@@ -342,6 +343,20 @@ def main():
             for url in ("/health", "/playlist.m3u", "/epgiptv.xml"):
                 data = get("127.0.0.1", v4, url)
                 assert all(value.encode() not in data for value in profile.values())
+
+            def guide_version():
+                header = get("127.0.0.1", v4, "/playlist.m3u").decode().splitlines()[0]
+                links = re.findall(r'(?:url-tvg|x-tvg-url)="([^"]+)"', header)
+                assert len(links) == 2 and links[0] == links[1]
+                url = urlsplit(links[0])
+                assert url.path == "/epgiptv.gz"
+                values = parse_qs(url.query).get("v", [])
+                assert len(values) == 1 and values[0]
+                return values[0]
+
+            first_version = guide_version()
+            assert first_version != "2"
+            assert guide_version() == first_version
             print("PASS: challenge profile validates without disclosure")
             token = (root / "viewer.token").read_text().strip()
 
@@ -421,6 +436,9 @@ def main():
             assert json.loads(cmd("status").stdout)["ok"]
             for via6 in (False, True):
                 assert b"<title>Updated</title>" in guide(via6)
+            updated_version = guide_version()
+            assert updated_version != first_version
+            assert guide_version() == updated_version
             srv.updated = False
             print("PASS: failed refresh keeps last catalog and guide, retries recover")
             sock = root / "run/media.sock"
@@ -436,6 +454,7 @@ def main():
         srv.code = 503
         with running(exe, root):
             wait_for(lambda: health()["source_error"] == 503 and health()["media_up"])
+            assert guide_version() == updated_version
             assert health()["ok"] and health()["epg_progs"] == 1
             assert health()["archive_status"] == "source_error"
         srv.code = 200
