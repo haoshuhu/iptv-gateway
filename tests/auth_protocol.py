@@ -4,6 +4,7 @@
 from concurrent.futures import ThreadPoolExecutor
 import http.server
 import socket
+import socketserver
 import json
 import os
 import subprocess
@@ -73,6 +74,12 @@ class Portal(http.server.BaseHTTPRequestHandler):
             self.server.tvod_calls += 1
             self.server.tvod_ua = self.headers.get("User-Agent")
             query = parse_qs(urlsplit(self.path).query)
+            if query.get("channelNum") in (["306"], ["6"]):
+                no = query["channelNum"][0]
+                self.server.replay_queries.append(no)
+                status, body = self.server.replies[no]
+                self._send(body, status=status)
+                return
             if query.get("channelNum") == ["7"] and getattr(self.server, "delay", False):
                 self.server.delay = False
                 self.server.pending.set()
@@ -130,6 +137,76 @@ def gateway(exe, root, environment):
             if p.poll() is None:
                 p.terminate()
             p.wait(timeout=15)
+
+
+class ReplayProbe(socketserver.StreamRequestHandler):
+    """Record the actual media target and stop before any video is sent."""
+    def handle(self):
+        self.request.settimeout(3)
+        line = self.rfile.readline().decode("ascii")
+        if line:
+            self.server.targets.append(urlsplit(line.split()[1]))
+            self.wfile.write(b"RTSP/1.0 404 Not Found\r\nCSeq: 1\r\n\r\n")
+
+
+def replay_identity(exe, root, env, srv):
+    table = root / "channels.tsv"
+    table.write_text("306\tSports HD\t001\t1\t\t127.0.0.1:5002\t6\tDemo\t006\n")
+    guide = root / "guide.xml"
+    guide.write_text('<tv><channel id="006"><display-name>Sports HD</display-name></channel></tv>')
+    v4 = port(socket.AF_INET)
+    configure(exe, root, dict(port4=v4, port6=port(socket.AF_INET6),
+                              channels=table, xmltv=guide, log_level=3), PROFILE)
+    hd = "/live/ch15050711224496814429.mpg"
+    sd = "/live/ch11051318413241297186.mpg"
+    path = "/tv?ch=306&b=20261226095200&e=20261226102800&d=3600"
+    srv.replay_queries = []
+    with socketserver.ThreadingTCPServer(("127.0.0.1", 0), ReplayProbe) as probe:
+        probe.targets = []
+        threading.Thread(target=probe.serve_forever, daemon=True).start()
+
+        def reply(media, marker):
+            url = f"rtsp://127.0.0.1:{probe.server_address[1]}{media}?test={marker}"
+            return 200, json.dumps([{"playUrl": url}]).encode()
+
+        def count():
+            return json.loads(get("127.0.0.1", v4, "/health"))["catchup"]
+
+        def play(marker):
+            probe.targets.clear()
+            # A probe rejection and a gateway refusal both return 503. Check
+            # the RTSP request itself to tell the two cases apart.
+            get("127.0.0.1", v4, path, expect=503)
+            assert probe.targets and all(t.path == hd for t in probe.targets)
+            params = parse_qs(probe.targets[0].query)
+            assert params["test"] == [marker]
+            assert "utcprogrambegin" in params and "utcprogramend" in params
+
+        try:
+            srv.replies = {"306": reply(hd, "cached"), "6": reply(sd, "sd")}
+            with gateway(exe, root, env):
+                wait_for(lambda: count() == 1)
+                srv.replies["306"] = reply(hd, "fresh")
+                play("fresh")
+                srv.replies["306"] = (200, b"")
+                play("cached")
+                assert "6" not in srv.replay_queries
+                probe.targets.clear()
+                for error in [(503, b"busy"), reply(sd, "wrong"), (200, b'{"playUrl":42}')]:
+                    srv.replies["306"] = error
+                    get("127.0.0.1", v4, path, expect=503)
+                    assert not probe.targets
+            logs = (root / "service.log").read_text()
+            assert "fresh=0 source=archive" in logs and "fresh=-3 source=none" in logs
+            assert "test=cached" not in logs and SID not in logs
+            srv.replies["306"] = (200, b"")
+            with gateway(exe, root, env):
+                wait_for(lambda: json.loads(get("127.0.0.1", v4, "/health"))["archive_status"]
+                         in ("listed", "unmatched"))
+                assert count() == 0 and "6" not in srv.replay_queries
+            print("PASS: replay scan and playback keep HD identity, including empty responses")
+        finally:
+            probe.shutdown()
 
 
 def main():
@@ -268,6 +345,9 @@ def main():
             wait_for(lambda: srv.login_calls > logins and health()["catchup"] == 1, 5)
             assert health()["ok"] and srv.login_calls == logins + 1
             print("PASS: EPG heartbeat preserves session on 503 and restores it on expiry")
+        env["GW_TEST_AUTH_CHECK_SECONDS"] = "600"
+        with tempfile.TemporaryDirectory(dir="/tmp") as replay_root:
+            replay_identity(exe, Path(replay_root), env, srv)
         srv.shutdown()
 
 

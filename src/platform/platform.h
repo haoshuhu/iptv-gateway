@@ -16,4 +16,5 @@ extern const PlatformConfig platform;
 #define PLATFORM_IMAGES 133
 int parse_index(Catalog *c, const char *data, size_t len);
 int configure_numbers(void);
+const char *platform_replay_path(const char *no);
 int platform_catalog(Catalog *dest, const Catalog *feed, bool online);

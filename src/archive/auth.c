@@ -1181,7 +1181,7 @@ bool auth_ever_ready(void)
 unsigned long auth_session_version(void)
 {
     pthread_mutex_lock(&auth_mu);
-    unsigned long version = session_version;
+    unsigned long version = auth_state == AUTH_READY ? session_version : 0;
     pthread_mutex_unlock(&auth_mu);
     return version;
 }
