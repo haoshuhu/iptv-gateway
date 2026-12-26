@@ -220,6 +220,7 @@ def main():
             original = cfg_path.read_text()
             for setting, valid in [
                 ("", True), ("channel_numbers=301:801", True),
+                ("channel_numbers=301:000", True),
                 ("channel_numbers=301:002", False),
                 ("public_base4=https://203.0.113.18:35443", True),
                 ("public_base4=https://tv.example.org:35443", True),

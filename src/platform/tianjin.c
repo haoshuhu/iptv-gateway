@@ -43,7 +43,7 @@ int configure_numbers(void) {
       char *no = strsep(&item, ":");
       size_t len = item ? strlen(item) : 0;
       if ((len != 3 && len != 4) || strspn(item, "0123456789") != len ||
-          !strcmp(item, "000") || (len == 4 && item[0] == '0'))
+          (len == 4 && item[0] == '0'))
         return -1;
       size_t i = 0;
       while (i < platform.count && strcmp(no, stations[i].no))

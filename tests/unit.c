@@ -43,24 +43,26 @@ int main(void) {
   assert(stream_url(&ch, "b=20260230120000", u, sizeof u, now) == 400);
   assert(stream_url(&ch, "b=20260101120000&e=20250101120000", u, sizeof u,
                     now) == 400);
-  const char *invalid[] = {"301:002",   "301:801,301:802", "301:000",
-                           "301:7",     "301:800,",        "301:801,302:801",
+  const char *invalid[] = {"301:002",   "301:801,301:802", "301:7",
+                           "301:800,",  "301:801,302:801",
                            "70001:999", "301:a88", "301:0001", "301:10000",
                            "301:8101", "658:101"};
   for (size_t i = 0; i < sizeof invalid / sizeof invalid[0]; i++) {
     strcpy(cfg.channel_numbers, invalid[i]);
     assert(configure_numbers() != 0);
   }
+  strcpy(cfg.channel_numbers, "301:000");
+  assert(!configure_numbers());
   strcpy(cfg.channel_numbers, "301:002,302:001");
   assert(!configure_numbers());
   Catalog *list = calloc(1, sizeof *list);
   assert(list);
   list->refs = 1;
   assert(!platform_catalog(list, NULL, false) && list->n == 133);
-  const Channel *one = &list->row[0];
+  const Channel *one = lookup(list, "301"), *two = lookup(list, "302");
+  assert(one && two);
   assert(!strcmp(one->number, "002") && !strcmp(one->id, "001"));
-  assert(!strcmp(list->row[1].number, "001") &&
-         !strcmp(list->row[1].id, "002"));
+  assert(!strcmp(two->number, "001") && !strcmp(two->id, "002"));
   // Changing tvg-chno must not break XMLTV association or the platform URL.
   FILE *playlist = tmpfile();
   assert(playlist);
@@ -100,10 +102,29 @@ int main(void) {
   const Channel *hd = lookup(combined, "335"), *uhd = lookup(combined, "648");
   assert(hd && uhd && !strcmp(hd->number, "101") && !strcmp(uhd->number, "8101"));
   assert(!strcmp(hd->id, "hd335") && !strcmp(uhd->id, "101"));
-  assert(!strcmp(lookup(combined, "658")->number, "8030"));
-  assert(!strcmp(lookup(combined, "646")->number, "076"));
+  const Channel *tj4k = lookup(combined, "658"), *cctv4 = lookup(combined, "646");
+  const Channel *cctv16 = lookup(combined, "668"), *live4k = lookup(combined, "719");
+  const Channel *multi4k = lookup(combined, "405"), *hdtest = lookup(combined, "984");
+  const Channel *uhdtest = lookup(combined, "986");
+  assert(tj4k && cctv4 && cctv16 && live4k && multi4k && hdtest && uhdtest);
+  assert(!strcmp(tj4k->number, "000") && !strcmp(tj4k->id, "030"));
+  assert(!strcmp(cctv4->number, "076") && !strcmp(cctv16->number, "077") &&
+         !strcmp(cctv16->id, "066"));
+  assert(!strcmp(live4k->number, "8100") && !strcmp(live4k->id, "140"));
+  assert(atoi(live4k->number) + 1 == atoi(uhd->number));
+  assert(!strcmp(multi4k->number, "631") && !strcmp(multi4k->id, "605"));
+  assert(!strcmp(hdtest->number, "9984") && !strcmp(hdtest->id, "hd984"));
+  assert(!strcmp(uhdtest->number, "9986") && !strcmp(uhdtest->id, "141"));
+  int tests = 0;
   for (int i = 1; i < combined->n; i++)
     assert(atoi(combined->row[i - 1].number) < atoi(combined->row[i].number));
+  for (int i = 0; i < combined->n; i++)
+    if (strstr(combined->row[i].name, "测试")) {
+      assert(atoi(combined->row[i].number) >= 9000 &&
+             atoi(combined->row[i].number) <= 9999);
+      tests++;
+    }
+  assert(tests == 2);
   strcpy(cfg.channel_numbers, "658:9001");
   assert(!configure_numbers());
   assert(!strcmp(matched->live, one->live) && !strcmp(matched->id, one->id));
