@@ -521,7 +521,7 @@ JSESSIONID 像平台发给终端的临时通行证，不需要用户抄进配置
 
 网关检查日期、时长和本频道回看能力，向平台取得可用媒体目标。视频由媒体进程接收，再经网关当前的连接送回播放器。播放器始终使用网关对外的两个端口。
 
-对应代码见 [playlist.c · playlist_get L3–55](../src/playlist/playlist.c#L3-L55) · [playlist.c · stream_url L75–116](../src/playlist/playlist.c#L75-L116) · [transport.c · open_source L40–167](../src/stream/transport.c#L40-L167) · [transport.c · relay L283–324](../src/stream/transport.c#L283-L324)。
+对应代码见 [playlist.c · playlist_get L3–62](../src/playlist/playlist.c#L3-L62) · [playlist.c · stream_url L82–123](../src/playlist/playlist.c#L82-L123) · [transport.c · open_source L40–167](../src/stream/transport.c#L40-L167) · [transport.c · relay L283–324](../src/stream/transport.c#L283-L324)。
 
 #### 4.2 直播，接上现在正在播的一路
 
@@ -553,7 +553,7 @@ JSESSIONID 像平台发给终端的临时通行证，不需要用户抄进配置
 
 直播请求先找频道。组播交给媒体进程，HTTP MPEG-TS 由主程序读取，第一包至少取满 188 字节并检查同步字节 `47`（十六进制）。视频按块转发，路由器无需保存整部节目。IPv6 播放器可以用 `/tv6` 看同一套频道，接收专网组播的一侧仍可使用 IPv4。
 
-对应代码见 [transport.c · open_source L40–167](../src/stream/transport.c#L40-L167) · [transport.c · relay L283–324](../src/stream/transport.c#L283-L324) · [playlist.c · stream_url L75–116](../src/playlist/playlist.c#L75-L116)。
+对应代码见 [transport.c · open_source L40–167](../src/stream/transport.c#L40-L167) · [transport.c · relay L283–324](../src/stream/transport.c#L283-L324) · [playlist.c · stream_url L82–123](../src/playlist/playlist.c#L82-L123)。
 
 #### 4.5 按一下天津卫视，电视究竟发了哪句话？
 
@@ -593,7 +593,7 @@ http://127.0.0.1:31090/tv?ch=301
 3. 网关后台按频道收集回看能力。播放器点播时按节目时间请求可用目标。某频道列有回看，仍可能因为节目尚未结束、内容限制或上游异常而失败。
 4. 电视收到正确时段的节目，才算回看验证通过。只看 `catchup` 计数或检查视频包头，无法证明画面对应昨天的新闻。
 
-对应代码见 [playlist.c · playlist_get L3–55](../src/playlist/playlist.c#L3-L55) · [playlist.c · stream_url L75–116](../src/playlist/playlist.c#L75-L116) · [catchup.c · archive_available L268–280](../src/archive/catchup.c#L268-L280) · [catchup.c · operator_archive_status L392–409](../src/archive/catchup.c#L392-L409) · [unit.c · main L5–145](../tests/unit.c#L5-L145)。
+对应代码见 [playlist.c · playlist_get L3–62](../src/playlist/playlist.c#L3-L62) · [playlist.c · stream_url L82–123](../src/playlist/playlist.c#L82-L123) · [catchup.c · archive_available L268–280](../src/archive/catchup.c#L268-L280) · [catchup.c · operator_archive_status L392–409](../src/archive/catchup.c#L392-L409) · [unit.c · main L5–151](../tests/unit.c#L5-L151)。
 
 #### 4.7 为什么没有“频道来源”让用户选？
 
@@ -601,7 +601,7 @@ http://127.0.0.1:31090/tv?ch=301
 
 开机后，网关按平台号到天津联通官方平台更新节目信息和台标。直播、节目单和回看都沿用这套业务。你不用另外找个人订阅、下载 XMLTV 或另外部署服务给它供节目。播放器里看到的 M3U 和 XMLTV 是网关整理好交给电视的两张表。
 
-对应代码见 [tianjin.c · platform_catalog L177–221](../src/platform/tianjin.c#L177-L221) · [catalog.c · build_catalog L245–330](../src/channel/catalog.c#L245-L330) · [guide.c · guide_build L207–223](../src/epg/guide.c#L207-L223)。
+对应代码见 [tianjin.c · platform_catalog L177–221](../src/platform/tianjin.c#L177-L221) · [catalog.c · build_catalog L245–330](../src/channel/catalog.c#L245-L330) · [guide.c · guide_build L214–230](../src/epg/guide.c#L214-L230)。
 
 #### 4.8 想把天津卫视放到 801，改哪一项？
 
@@ -623,7 +623,7 @@ http://127.0.0.1:31090/tv?ch=301
 
 频道来源固定为天津联通官方平台。`channel_numbers` 只替换播放器的显示号，不改变平台频道编号、组播地址、节目单关联和回看身份。修改前保留配置副本，重启后重新加载播放列表。
 
-对应代码见 [timer.c · scheduler L28–87](../src/scheduler/timer.c#L28-L87) · [tianjin.c · configure_numbers L36–66](../src/platform/tianjin.c#L36-L66) · [playlist.c · playlist_get L3–55](../src/playlist/playlist.c#L3-L55) · [config.c · parse L122–234](../src/config/config.c#L122-L234) · [migrate.py · migrate_profile L18–37](../tools/migrate.py#L18-L37) · [migrate.py · upgrade L40–107](../tools/migrate.py#L40-L107)。
+对应代码见 [timer.c · scheduler L28–87](../src/scheduler/timer.c#L28-L87) · [tianjin.c · configure_numbers L36–66](../src/platform/tianjin.c#L36-L66) · [playlist.c · playlist_get L3–62](../src/playlist/playlist.c#L3-L62) · [config.c · parse L122–234](../src/config/config.c#L122-L234) · [migrate.py · migrate_profile L18–37](../tools/migrate.py#L18-L37) · [migrate.py · upgrade L40–107](../tools/migrate.py#L40-L107)。
 
 ### 五、电视里那张节目单，是谁每天排好的？
 
@@ -644,7 +644,7 @@ EPG 就是电子节目指南。每天默认 04:30，程序取一份频道目录�
 
 程序边抓取边写入压缩临时文件。遇到某日 404 按空日处理。连续失败达到上限、超时、频道或节目数未达门槛、缺少结束标记时保留上次成功文件。检查通过后再重命名。这里的检查只涵盖基本结构和数量。`min_programmes=1` 只能拦住空表，不能保证每个频道每一天都完整。
 
-对应代码见 [guide.c · day_address L27–51](../src/epg/guide.c#L27-L51) · [guide.c · write_programmes L63–101](../src/epg/guide.c#L63-L101) · [guide.c · emit_day L102–114](../src/epg/guide.c#L102-L114) · [guide.c · from_days L115–173](../src/epg/guide.c#L115-L173) · [guide.c · inspect L175–205](../src/epg/guide.c#L175-L205) · [guide.c · guide_build L207–223](../src/epg/guide.c#L207-L223)。
+对应代码见 [guide.c · day_address L27–51](../src/epg/guide.c#L27-L51) · [guide.c · write_programmes L63–101](../src/epg/guide.c#L63-L101) · [guide.c · emit_day L102–114](../src/epg/guide.c#L102-L114) · [guide.c · from_days L115–173](../src/epg/guide.c#L115-L173) · [guide.c · inspect L175–212](../src/epg/guide.c#L175-L212) · [guide.c · guide_build L214–230](../src/epg/guide.c#L214-L230)。
 
 两台电视同时索取同一份节目单，就像两个人要同一张时刻表。网关需要根据访问地址，把台标链接改成各自能用的地址。请求 `/epgiptv.xml` 时会边解压边改写。请求 `/epgiptv.gz` 时，桌面版及 128、256 MiB 路由器档先做好一份压缩结果，同一入口随后到达的请求复用这份结果。即使几台电视同时打开，也只需压缩一次。
 
@@ -652,9 +652,11 @@ IPv4 和 IPv6 分开保存，避免把附有令牌的外网台标链接交给内
 
 播放器如果保存了上次下载的节目单，可以把它的版本标记 `ETag` 放在下一次请求的 `If-None-Match` 里。就像拿着昨天的时刻表问今天有没有改。网关先检查访问权限，再按当前入口的压缩内容核对标记。内容相同就返回 `304`，播放器继续用手里的节目单。内容变了就返回 `200` 和完整节目单。普通请求仍然得到完整数据。
 
+有些播放器不发送 `If-None-Match`，而是把节目单地址本身当作缓存键，同一地址在当天不再访问。只靠 `ETag` 不会让这些播放器发现新增频道。因此，列表的 `url-tvg` 和 `x-tvg-url` 使用同一个按当前成功节目单内容（CRC32 与字节数）生成的 `v` 参数。新增频道、节目变化或顺序调整导致节目单内容改变后，两个地址都会变化，播放器会把它当作新源下载；同一份节目单在重启后保持原地址，避免无意义的重复下载。频道目录刚变化而新节目单还未成功发布时，仍保留旧版本地址；发布成功后才更新。
+
 只有能放进缓存的 gzip 响应支持这项检查。每份缓存增加 48 字节，生成时计算一次标记。浏览器或播放器可以私有保存这份响应，每次复用前都要向网关确认。外网节目单含有带令牌的台标链接，应按私有数据保管。原始 XML 和超限的流式响应继续逐次发送。
 
-对应代码见 [guide.c · matches_etag L261–291](../src/epg/guide.c#L261-L291) · [server.c · handle L69–166](../src/gateway/server.c#L69-L166) · [guide.c · guide_get L427–530](../src/epg/guide.c#L427-L530) · [guide.c · emit L353–362](../src/epg/guide.c#L353-L362) · [guide.c · render_guide L363–425](../src/epg/guide.c#L363-L425) · [guide.c · compress_part L321–351](../src/epg/guide.c#L321-L351) · [guide.c · send_body L292–305](../src/epg/guide.c#L292-L305)。
+对应代码见 [guide.c · matches_etag L268–298](../src/epg/guide.c#L268-L298) · [server.c · handle L69–166](../src/gateway/server.c#L69-L166) · [guide.c · guide_get L434–537](../src/epg/guide.c#L434-L537) · [guide.c · emit L360–369](../src/epg/guide.c#L360-L369) · [guide.c · render_guide L370–432](../src/epg/guide.c#L370-L432) · [guide.c · compress_part L328–358](../src/epg/guide.c#L328-L358) · [guide.c · send_body L299–312](../src/epg/guide.c#L299-L312)。
 
 #### 凌晨更新到一半断网，早上还有节目单吗？
 
@@ -762,7 +764,7 @@ Git 子模块可以理解为在工程里附上两张软件的版本卡。卡上�
 
 静态库里还有 `deflate`、`inflate` 和 `crc32` 等内部实现。网关在上述位置直接使用 gzip 接口，没有在自研节目单代码中直接调用 `compress`、`uncompress` 或 `inflateBack`。发布时保留 [rtp2httpd 许可](../LICENSES/rtp2httpd.txt)、[zlib 许可](../LICENSES/zlib.txt) 和相应源码、构建方式及补丁。
 
-对应代码见 [guide.c · from_days L115–173](../src/epg/guide.c#L115-L173) · [guide.c · inspect L175–205](../src/epg/guide.c#L175-L205) · [guide.c · guide_get L427–530](../src/epg/guide.c#L427-L530) · [third_party/zlib/zlib.h L1308](https://github.com/madler/zlib/blob/51b7f2abdade71cd9bb0e7a373ef2610ec6f9daf/zlib.h#L1308) · [third_party/zlib/zlib.h L1345](https://github.com/madler/zlib/blob/51b7f2abdade71cd9bb0e7a373ef2610ec6f9daf/zlib.h#L1345) · [third_party/zlib/zlib.h L1395](https://github.com/madler/zlib/blob/51b7f2abdade71cd9bb0e7a373ef2610ec6f9daf/zlib.h#L1395) · [third_party/zlib/zlib.h L1451](https://github.com/madler/zlib/blob/51b7f2abdade71cd9bb0e7a373ef2610ec6f9daf/zlib.h#L1451) · [third_party/zlib/zlib.h L1471](https://github.com/madler/zlib/blob/51b7f2abdade71cd9bb0e7a373ef2610ec6f9daf/zlib.h#L1471) · [third_party/zlib/zlib.h L1486](https://github.com/madler/zlib/blob/51b7f2abdade71cd9bb0e7a373ef2610ec6f9daf/zlib.h#L1486) · [third_party/zlib/zlib.h L1494](https://github.com/madler/zlib/blob/51b7f2abdade71cd9bb0e7a373ef2610ec6f9daf/zlib.h#L1494) · [third_party/zlib/zlib.h L1634](https://github.com/madler/zlib/blob/51b7f2abdade71cd9bb0e7a373ef2610ec6f9daf/zlib.h#L1634)。
+对应代码见 [guide.c · from_days L115–173](../src/epg/guide.c#L115-L173) · [guide.c · inspect L175–212](../src/epg/guide.c#L175-L212) · [guide.c · guide_get L434–537](../src/epg/guide.c#L434-L537) · [third_party/zlib/zlib.h L1308](https://github.com/madler/zlib/blob/51b7f2abdade71cd9bb0e7a373ef2610ec6f9daf/zlib.h#L1308) · [third_party/zlib/zlib.h L1345](https://github.com/madler/zlib/blob/51b7f2abdade71cd9bb0e7a373ef2610ec6f9daf/zlib.h#L1345) · [third_party/zlib/zlib.h L1395](https://github.com/madler/zlib/blob/51b7f2abdade71cd9bb0e7a373ef2610ec6f9daf/zlib.h#L1395) · [third_party/zlib/zlib.h L1451](https://github.com/madler/zlib/blob/51b7f2abdade71cd9bb0e7a373ef2610ec6f9daf/zlib.h#L1451) · [third_party/zlib/zlib.h L1471](https://github.com/madler/zlib/blob/51b7f2abdade71cd9bb0e7a373ef2610ec6f9daf/zlib.h#L1471) · [third_party/zlib/zlib.h L1486](https://github.com/madler/zlib/blob/51b7f2abdade71cd9bb0e7a373ef2610ec6f9daf/zlib.h#L1486) · [third_party/zlib/zlib.h L1494](https://github.com/madler/zlib/blob/51b7f2abdade71cd9bb0e7a373ef2610ec6f9daf/zlib.h#L1494) · [third_party/zlib/zlib.h L1634](https://github.com/madler/zlib/blob/51b7f2abdade71cd9bb0e7a373ef2610ec6f9daf/zlib.h#L1634)。
 
 ---
 
@@ -1045,7 +1047,7 @@ lan=192.168.18.0/24
 | [`epg_days_back` L143–145](../config/defaults.conf#L143-L145) | **过去几天的节目单**  例如 7，可浏览过去七天的节目。减少天数会缩短可选回看范围，各档推荐 7 天。 范围 0 至 30。 默认 `7`。每减少一天约省 50 KiB 压缩缓存。未来 1/2/3 天时，7 天约 480/524/564 KiB，3 天约 284/324/368 KiB，1 天约 180/224/264 KiB。 [guide.c L115–173](../src/epg/guide.c#L115-L173) |
 | [`epg_days_ahead` L147–152](../config/defaults.conf#L147-L152) | **提前几天预告**  例如 1 可查看明天节目。小路由器优先缩短预告。 范围 0 至 30。 桌面 `3`，路由器 `1` / `2` / `3`。历史 7 天时，预告从 3 天换到 1 天约省 84 KiB，减少两天的抓取量。 [guide.c L115–173](../src/epg/guide.c#L115-L173) |
 | [`min_channels` L154–156](../config/defaults.conf#L154-L156) | **最少有效频道数**  例如 100，少于该数量拒绝发布，自己只有一路测试源时填 1。 范围 1 至 512。 默认 `1`。只是检查门槛，不预留相应数量。 [catalog.c L245–330](../src/channel/catalog.c#L245-L330) |
-| [`min_programmes` L158–160](../config/defaults.conf#L158-L160) | **最少有效节目条数**  例如 20000，缩短天数后应同步核对门槛。测试源填 1。 范围 1 至 10000000。 默认 `1`。流式计数，不按条目数量预分配。 [guide.c L175–205](../src/epg/guide.c#L175-L205) |
+| [`min_programmes` L158–160](../config/defaults.conf#L158-L160) | **最少有效节目条数**  例如 20000，缩短天数后应同步核对门槛。测试源填 1。 范围 1 至 10000000。 默认 `1`。流式计数，不按条目数量预分配。 [guide.c L175–212](../src/epg/guide.c#L175-L212) |
 | [`max_failures` L162–164](../config/defaults.conf#L162-L164) | **连续失败上限**  例如 40，日节目连续请求失败到达该值后终止本轮更新。 范围 1 至 512。 默认 `40`。限制无效请求和工作区使用时长。 [guide.c L115–173](../src/epg/guide.c#L115-L173) |
 
 ##### 回看时间与日志
@@ -1053,9 +1055,9 @@ lan=192.168.18.0/24
 | 参数与模板行 | 怎么选，影响什么 |
 |---|---|
 | [`fallback_offset` L166–168](../config/defaults.conf#L166-L168) | **缺少直播源时回退秒数**  例如 7200，频道有回看入口时从两小时前开始。 范围 60 至 604800。 默认 `7200`。只改变请求时间，不缓存视频。 [catchup.c L343–390](../src/archive/catchup.c#L343-L390) |
-| [`default_duration` L170–172](../config/defaults.conf#L170-L172) | **默认回看时长秒数**  例如 3600 表示一小时。 范围 1 至 604800。 默认 `3600`。只改变时间参数，不预先下载视频。 [playlist.c L75–116](../src/playlist/playlist.c#L75-L116) |
-| [`min_duration` L174–176](../config/defaults.conf#L174-L176) | **最短请求时长秒数**  例如 60，限制用时长发起的回看。 范围 1 至 604800。 默认 `60`。无额外内存开销。 [playlist.c L75–116](../src/playlist/playlist.c#L75-L116) |
-| [`max_duration` L178–180](../config/defaults.conf#L178-L180) | **最长请求时长秒数**  例如 21600 表示六小时。 范围 1 至 604800。 默认 `21600`。不预分配视频空间，长时间播放持续占用一路连接。 [playlist.c L75–116](../src/playlist/playlist.c#L75-L116) |
+| [`default_duration` L170–172](../config/defaults.conf#L170-L172) | **默认回看时长秒数**  例如 3600 表示一小时。 范围 1 至 604800。 默认 `3600`。只改变时间参数，不预先下载视频。 [playlist.c L82–123](../src/playlist/playlist.c#L82-L123) |
+| [`min_duration` L174–176](../config/defaults.conf#L174-L176) | **最短请求时长秒数**  例如 60，限制用时长发起的回看。 范围 1 至 604800。 默认 `60`。无额外内存开销。 [playlist.c L82–123](../src/playlist/playlist.c#L82-L123) |
+| [`max_duration` L178–180](../config/defaults.conf#L178-L180) | **最长请求时长秒数**  例如 21600 表示六小时。 范围 1 至 604800。 默认 `21600`。不预分配视频空间，长时间播放持续占用一路连接。 [playlist.c L82–123](../src/playlist/playlist.c#L82-L123) |
 | [`utc_offset` L182–184](../config/defaults.conf#L182-L184) | **本地时间与 UTC 的分钟差**  天津填 480，即东八区。 范围 -720 至 840。 默认 `480`。仅调整时间换算。 [config.c L346–442](../src/config/config.c#L346-L442) |
 | [`log_level` L186–191](../config/defaults.conf#L186-L191) | **日志详细程度**  0 关闭网关事件，1 到 4 逐步提高媒体日志等级。小路由器建议 1。 范围 0 至 4。 桌面 `2`，路由器 `1` / `1` / `1`。级别越高输出越多，路由器使用系统内存日志，勿开启持久化日志。 [common.c L35–38](../src/common/common.c#L35-L38) |
 
@@ -1159,7 +1161,7 @@ Linux 上，网关先按原规则检查请求地址、HTTP 响应和首个 188 �
 
 这轮 4K 直播的服务端 CPU 时间约少了 20%，高清变化很小。4K 首包均值多约 2 毫秒，样本不足以判定启动延迟有稳定变化。节目单测试逐批核对压缩结果并解压对照 XML。另用一份压缩后超过 2 MiB 的测试节目单核对超限传输。短测不能推算多路长期满载表现。
 
-对应代码见 [transport.c · open_source L40–167](../src/stream/transport.c#L40-L167) · [third_party/patches/rtp2httpd/0005-macos-local-batch.patch L1–16](../third_party/patches/rtp2httpd/0005-macos-local-batch.patch#L1-L16) · [guide.c · guide_get L427–530](../src/epg/guide.c#L427-L530)。
+对应代码见 [transport.c · open_source L40–167](../src/stream/transport.c#L40-L167) · [third_party/patches/rtp2httpd/0005-macos-local-batch.patch L1–16](../third_party/patches/rtp2httpd/0005-macos-local-batch.patch#L1-L16) · [guide.c · guide_get L434–537](../src/epg/guide.c#L434-L537)。
 
 **实际录制是否受影响？** 停用独立的旧服务后，用 tv-recorder 同时下载同一时段的 301 和 658 回看。两次分别耗时 22.64 秒和 22.63 秒，高清文件均为 23,628,216 字节，4K 文件均为 69,196,220 字节，两路均解出视频帧。测试使用临时目录，未触发上传。部署后首轮 301 的 IPv4 直播收到 503，单独重试成功，完整双栈直播和回看复测 8 项通过。此前基线也观察到同样现象，首次组播收包仍需跟踪。
 
@@ -1181,7 +1183,7 @@ Linux 上，网关先按原规则检查请求地址、HTTP 响应和首个 188 �
 
 录制器的播放列表、地址重写和节目单要指向同一个网关。使用本机默认 IPv4 时分别填写 `http://127.0.0.1:31090/playlist.m3u?v=2`、`127.0.0.1:31090`、`http://127.0.0.1:31090/epgiptv.gz`。
 
-对应代码见 [transport.c · relay_local_splice L238–280](../src/stream/transport.c#L238-L280) · [transport.c · relay L283–324](../src/stream/transport.c#L283-L324) · [server.c · handle L69–166](../src/gateway/server.c#L69-L166) · [guide.c · guide_get L427–530](../src/epg/guide.c#L427-L530)。
+对应代码见 [transport.c · relay_local_splice L238–280](../src/stream/transport.c#L238-L280) · [transport.c · relay L283–324](../src/stream/transport.c#L283-L324) · [server.c · handle L69–166](../src/gateway/server.c#L69-L166) · [guide.c · guide_get L434–537](../src/epg/guide.c#L434-L537)。
 
 #### 客厅看直播，卧室看回放，路由器得记住多少东西？
 
@@ -1225,7 +1227,7 @@ Linux 上，网关先按原规则检查请求地址、HTTP 响应和首个 188 �
 
 **当前代码仍会写临时文件。** 节目表每次成功都写临时文件并重命名，更新期间新旧文件会短暂共存。不能承诺“相同内容零写入”。保护路由器闪存主要靠把日常运行目录放在内存文件系统中。
 
-对应代码见 [config.c · configure L346–442](../src/config/config.c#L346-L442) · [catalog.c · build_catalog L245–330](../src/channel/catalog.c#L245-L330) · [guide.c · inspect L175–205](../src/epg/guide.c#L175-L205) · [guide.c · guide_build L207–223](../src/epg/guide.c#L207-L223)。
+对应代码见 [config.c · configure L346–442](../src/config/config.c#L346-L442) · [catalog.c · build_catalog L245–330](../src/channel/catalog.c#L245-L330) · [guide.c · inspect L175–212](../src/epg/guide.c#L175-L212) · [guide.c · guide_build L214–230](../src/epg/guide.c#L214-L230)。
 
 #### 64 MiB 压力测试怎样读
 

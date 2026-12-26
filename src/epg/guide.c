@@ -178,8 +178,13 @@ static int inspect(const char *path, bool publish) {
     return -1;
   int c = 0, p = 0;
   bool done = false;
+  uint32_t crc = (uint32_t)crc32(0L, Z_NULL, 0);
+  uint64_t bytes = 0;
   char buf[32768];
   while (gzgets(f, buf, sizeof buf)) {
+    size_t len = strlen(buf);
+    crc = (uint32_t)crc32(crc, (const unsigned char *)buf, (uInt)len);
+    bytes += len;
     for (char *s = buf; (s = strchr(s, '<')); s++) {
       if (!strncmp(s, "<channel ", 9))
         c++;
@@ -199,6 +204,8 @@ static int inspect(const char *path, bool publish) {
   state.epg_channels = c;
   state.programmes = p;
   state.epg_at = st.st_mtime;
+  state.guide_crc = crc;
+  state.guide_bytes = bytes;
   state.guide_revision++;
   pthread_mutex_unlock(&mu);
   return 0;

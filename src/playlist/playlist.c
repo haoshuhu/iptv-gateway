@@ -8,6 +8,13 @@ void playlist_get(int fd, bool v6) {
   }
   if (needs_token(v6))
     fmt(token, sizeof token, "&token=%s", cfg.access_token);
+  pthread_mutex_lock(&mu);
+  uint32_t crc = state.guide_crc;
+  uint64_t bytes = state.guide_bytes;
+  pthread_mutex_unlock(&mu);
+  char version[32];
+  fmt(version, sizeof version, "%08x-%llx", (unsigned)crc,
+      (unsigned long long)bytes);
   Catalog *list = catalog_acquire();
   if (!list || !list->n) {
     catalog_release(list);
@@ -28,9 +35,9 @@ void playlist_get(int fd, bool v6) {
         "close\r\n\r\n",
         f);
   fprintf(f,
-          "#EXTM3U url-tvg=\"%s/epgiptv.gz?v=2%s\" "
-          "x-tvg-url=\"%s/epgiptv.gz?v=2%s\"\n",
-          host, token, host, token);
+          "#EXTM3U url-tvg=\"%s/epgiptv.gz?v=%s%s\" "
+          "x-tvg-url=\"%s/epgiptv.gz?v=%s%s\"\n",
+          host, version, token, host, version, token);
   int count = list->n;
   for (int i = 0; i < count; i++) {
     const Channel *r = &list->row[i];
