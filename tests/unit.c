@@ -43,15 +43,15 @@ int main(void) {
   assert(stream_url(&ch, "b=20260230120000", u, sizeof u, now) == 400);
   assert(stream_url(&ch, "b=20260101120000&e=20250101120000", u, sizeof u,
                     now) == 400);
-  const char *invalid[] = {"301:002",   "301:801,301:802", "301:7",
-                           "301:800,",  "301:801,302:801",
+  const char *invalid[] = {"301:002",   "301:801,301:802", "301:000",
+                           "301:7",     "301:800,",        "301:801,302:801",
                            "70001:999", "301:a88", "301:0001", "301:10000",
                            "301:8101", "658:101"};
   for (size_t i = 0; i < sizeof invalid / sizeof invalid[0]; i++) {
     strcpy(cfg.channel_numbers, invalid[i]);
     assert(configure_numbers() != 0);
   }
-  strcpy(cfg.channel_numbers, "301:000");
+  strcpy(cfg.channel_numbers, "658:9001,301:000");
   assert(!configure_numbers());
   strcpy(cfg.channel_numbers, "301:002,302:001");
   assert(!configure_numbers());
