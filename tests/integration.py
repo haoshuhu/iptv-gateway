@@ -90,6 +90,9 @@ class Fixture(http.server.BaseHTTPRequestHandler):
                 body = gzip.compress(gzip.decompress(body).replace(b"Demo", b"Updated"))
             if self.server.partial:
                 body = b"<tv></tv>"
+            if getattr(self.server, "bad_crc", False):
+                # The first member already contains </tv>. The next fails CRC.
+                body += gzip.compress(b"\n")[:-8] + b"\xff" * 8
         elif path == "/logo":
             self.server.logo_requests += 1
             body = b"\x89PNG\r\n\x1a\n".ljust(159348, b"\x00")
@@ -451,8 +454,14 @@ def main():
             assert srv.n == n
             srv.code = 200
             assert b"<title>Demo</title>" in guide(False)
-            srv.updated = True
+            srv.bad_crc = True
             srv.partial = False
+            failures = health()["epg_fail"]
+            cmd("refresh")
+            wait_for(lambda: health()["epg_fail"] > failures)
+            assert guide_version() == first_version and guide(False) == guides[0]
+            srv.updated = True
+            srv.bad_crc = False
             wait_for(lambda: not health()["source_error"] and not health()["epg_fail"])
             assert json.loads(cmd("status").stdout)["ok"]
             for via6 in (False, True):

@@ -194,7 +194,10 @@ static int inspect(const char *path, bool publish) {
         done = true;
     }
   }
-  if (gzclose(f) != Z_OK || !done || c < cfg.min_channels ||
+  // gzclose_r alone does not report a previous CRC or data error.
+  int err;
+  gzerror(f, &err);
+  if (gzclose(f) != Z_OK || err != Z_OK || !done || c < cfg.min_channels ||
       p < cfg.min_programmes)
     return -1;
   struct stat st;
