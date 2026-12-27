@@ -154,6 +154,9 @@ int stream_url(const Channel *ch, const char *q, char *url, size_t len,
                time_t now);
 int guide_build(void);
 int guide_restore(void);
+#ifdef __APPLE__
+void guide_warm(void);
+#endif
 void guide_get(int fd, bool gzip, bool v6, const char *headers);
 time_t next_epg(time_t now);
 int source_delay(int status);

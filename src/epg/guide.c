@@ -259,7 +259,11 @@ static int guide_header(int fd, bool gzip) {
 #define GUIDE_LEVEL 1
 #elif !defined(GW_ROUTER)
 #define GUIDE_LIMIT (2U * 1024 * 1024)
+#ifdef __APPLE__
+#define GUIDE_LEVEL 6
+#else
 #define GUIDE_LEVEL 3
+#endif
 #endif
 #ifdef GUIDE_LIMIT
 typedef struct {
@@ -281,9 +285,11 @@ static void release_body(Body *body) {
     free(body);
 }
 static void send_body(int fd, Slot *slot, Body *body, const char *headers) {
-  bool unchanged = matches_etag(headers, body->etag);
-  cached_response(fd, body->etag, "application/gzip",
-                  unchanged ? NULL : body->data, body->size);
+  if (fd >= 0) {
+    bool unchanged = matches_etag(headers, body->etag);
+    cached_response(fd, body->etag, "application/gzip",
+                    unchanged ? NULL : body->data, body->size);
+  }
   pthread_mutex_lock(&slot->lock);
   release_body(body);
   pthread_mutex_unlock(&slot->lock);
@@ -315,7 +321,7 @@ static int compress_part(Output *out, const char *s, size_t n, int flush) {
       if (out->slot) {
         pthread_mutex_unlock(&out->slot->lock);
         out->slot = NULL;
-        if (guide_header(out->fd, true))
+        if (out->fd < 0 || guide_header(out->fd, true))
           return -1;
       }
       if (write_all(out->fd, out->body->data, out->capacity))
@@ -428,7 +434,8 @@ void guide_get(int fd, bool gzip, bool v6, const char *headers) {
 #endif
   char host[320];
   if (origin(v6, host, sizeof host) < 0) {
-    error_response(fd, 503);
+    if (fd >= 0)
+      error_response(fd, 503);
     return;
   }
   Output out = {.fd = fd};
@@ -500,6 +507,8 @@ void guide_get(int fd, bool gzip, bool v6, const char *headers) {
     out.slot = NULL;
   }
 #endif
+  if (fd < 0)
+    goto done;
   if (gzip) {
     int copy = fcntl(fd, F_DUPFD_CLOEXEC, 0);
     if (copy < 0)
@@ -520,9 +529,24 @@ fail:
   if (out.slot)
     pthread_mutex_unlock(&out.slot->lock);
 #endif
-  error_response(fd, 503);
+  if (fd >= 0)
+    error_response(fd, 503);
 done:
   catalog_release(list);
   if (f)
     gzclose(f);
 }
+
+#ifdef __APPLE__
+void guide_warm(void) {
+  // The existing scheduler builds the same bounded cache as a real GET.
+  // -1 means no viewer: never stream oversize content or emit HTTP errors.
+  pthread_mutex_lock(&mu);
+  bool six = state.v6_listening;
+  pthread_mutex_unlock(&mu);
+  if (!stopping)
+    guide_get(-1, true, false, NULL);
+  if (six && !stopping)
+    guide_get(-1, true, true, NULL);
+}
+#endif
