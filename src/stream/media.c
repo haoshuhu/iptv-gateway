@@ -18,9 +18,12 @@ int start_media(void) {
   fprintf(f,
           "[global]\nverbosity = %d\nmaxclients = %d\nworkers = "
           "%d\nbuffer-pool-max-size = %d\nudp-rcvbuf-size = "
-          "%d\nrtsp-user-agent = %s\n[bind]\n%s\n[services]\n",
+          "%d\nrtsp-user-agent = %s\n",
           cfg.log_level, cfg.clients, cfg.workers, cfg.buffers, cfg.recv_buffer,
-          cfg.stb_ua, cfg.socket);
+          cfg.stb_ua);
+  if (*cfg.iptv_interface)
+    fprintf(f, "upstream-interface = %s\n", cfg.iptv_interface);
+  fprintf(f, "[bind]\n%s\n[services]\n", cfg.socket);
   if (fclose(f))
     return -1;
   char *args[] = {cfg.media, "--config", file, NULL};

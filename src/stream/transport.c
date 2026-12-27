@@ -16,6 +16,11 @@ static int dial(const char *host, const char *port) {
     if (fd < 0)
       continue;
     fcntl(fd, F_SETFD, FD_CLOEXEC);
+    if (a->ai_family == AF_INET && bind_iptv_interface(fd)) {
+      close(fd);
+      fd = -1;
+      continue;
+    }
     int fl = fcntl(fd, F_GETFL);
     fcntl(fd, F_SETFL, fl | O_NONBLOCK);
     int rc = connect(fd, a->ai_addr, a->ai_addrlen);

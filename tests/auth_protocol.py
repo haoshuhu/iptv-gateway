@@ -235,7 +235,8 @@ def main():
         configure(
             exe,
             root,
-            dict(port4=v4, port6=v6, catalogue="custom", playlist=str(feed), xmltv=str(guide)),
+            dict(port4=v4, port6=v6, catalogue="custom", playlist=str(feed), xmltv=str(guide),
+                 iptv_interface="lo0" if sys.platform == "darwin" else ""),
             PROFILE,
         )
         env = dict(os.environ)
@@ -265,6 +266,7 @@ def main():
             wait_for(lambda: (root / "run/media.ini").is_file())
             media_ini = (root / "run/media.ini").read_text()
             assert f"rtsp-user-agent = {PROFILE['stb_ua']}\n" in media_ini
+            assert ("upstream-interface = lo0\n" in media_ini) == (sys.platform == "darwin")
             # No player request is made while waiting.  Renewal has to be
             # scheduled by the auth thread alone.
             wait_for(lambda: status().get("epg_heartbeats", 0) >= 1, 5)

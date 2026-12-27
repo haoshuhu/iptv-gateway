@@ -69,6 +69,7 @@ def config():
         "host6": "src/gateway/server.c@listener",
         "lan": "src/auth/access.c@allowed",
         "interface": "src/auth/access.c@origin",
+        "iptv_interface": "src/common/common.c@bind_iptv_interface",
         "suffix6": "src/auth/access.c@origin",
         "port4": "src/gateway/server.c@listener",
         "port6": "src/gateway/server.c@listener",

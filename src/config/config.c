@@ -362,6 +362,15 @@ int configure(const char *dir) {
       !strcmp(cfg.user_id, "120126471853") ||
       !strcmp(cfg.stbid, "544A202612154728A35C916BE280DF74"))
     return -1;
+  if (*cfg.iptv_interface) {
+#ifdef __APPLE__
+    if (!key_ok(cfg.iptv_interface))
+      return -1;
+#else
+    fprintf(stderr, "iptv_interface 仅适用于 macOS，其他平台请留空。\n");
+    return -1;
+#endif
+  }
   if (configure_numbers()) {
     fprintf(stderr,
             "channel_numbers 无效，请检查平台号、三位或四位显示号及重复项。\n");

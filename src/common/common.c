@@ -1,4 +1,7 @@
 #include "gw.h"
+#ifdef __APPLE__
+#include <net/if.h>
+#endif
 Settings cfg;
 Health state;
 Catalog *catalog;
@@ -71,6 +74,20 @@ void error_response(int fd, int status) {
   char m[48];
   int l = fmt(m, sizeof m, "request failed (%d)\n", status);
   response(fd, status, "text/plain", m, l);
+}
+// Only operator IPv4 connections opt in. Never bind a viewer or a UNIX socket.
+int bind_iptv_interface(int fd) {
+#ifdef __APPLE__
+  if (*cfg.iptv_interface) {
+    unsigned idx = if_nametoindex(cfg.iptv_interface);
+    if (!idx)
+      return -1;
+    return setsockopt(fd, IPPROTO_IP, IP_BOUND_IF, &idx, sizeof idx);
+  }
+#else
+  (void)fd;
+#endif
+  return 0;
 }
 int socket_local(const char *path, bool server) {
   struct sockaddr_un a = {.sun_family = AF_UNIX};
