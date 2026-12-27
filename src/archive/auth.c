@@ -721,8 +721,10 @@ static int finish_login(const char *first_url, const char *first_body,
                         char *cookie, size_t ccap, char *sid, size_t scap,
                         char *token, size_t tcap, char *uid, size_t ucap)
 {
-    if (!js_config(first_body, "UserToken", token, tcap))
+    if (!js_config(first_body, "UserToken", token, tcap)) {
+        note("operator login: missing portal token");
         return -1;
+    }
     char url[2048];
     snprintf(url, sizeof(url), "%s", first_url);
     char *body = strdup(first_body);
@@ -764,6 +766,7 @@ static int finish_login(const char *first_url, const char *first_body,
             break;
     }
     if (!uid[0]) {
+        note("operator login: incomplete portal redirect");
         free(body);
         return -1;
     }
@@ -815,11 +818,17 @@ static int finish_login(const char *first_url, const char *first_body,
     int st = r.status;
     resp_free(&r);
     free(body);
-    if (st != 200 || strlen(cookie) != SID_LEN || scap < SID_LEN + 1)
+    if (st != 200 || strlen(cookie) != SID_LEN || scap < SID_LEN + 1) {
+        note("operator login: invalid portal session response");
         return -1;
+    }
     memcpy(sid, cookie, SID_LEN);
     sid[SID_LEN] = 0;
-    return tvod_check(sid) == 1 ? 0 : -1;
+    if (tvod_check(sid) != 1) {
+        note("operator login: replay probe failed");
+        return -1;
+    }
+    return 0;
 }
 
 static int try_auth_dynamic(char *sid, size_t scap)
@@ -847,11 +856,13 @@ static int try_auth_dynamic(char *sid, size_t scap)
         return -1;
     }
     if (gr.status != 200) {
+        note("operator login: challenge request failed");
         resp_free(&gr);
         return -1;
     }
     char challenge[64];
     if (!extract_challenge(gr.body, challenge, sizeof(challenge))) {
+        note("operator login: missing challenge");
         resp_free(&gr);
         return -1;
     }
@@ -891,6 +902,7 @@ static int try_auth_dynamic(char *sid, size_t scap)
         return -1;
     }
     if (ar.status != 200 || !strstr(ar.body, "AuthFinish")) {
+        note("operator login: missing authentication confirmation");
         resp_free(&ar);
         return -1;
     }
