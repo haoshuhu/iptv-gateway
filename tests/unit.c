@@ -12,7 +12,7 @@ static void *cold_worker(void *arg) {
     assert(fd >= 0);
     char request[512] = {0};
     assert(read(fd, request, sizeof request - 1) > 0);
-    assert(strstr(request, "GET /rtp/") && strstr(request, "X-Gateway-HD: 1"));
+    assert(strstr(request, "GET /rtp/"));
     if (i == 1)
       sleep(5);
     if (i < 2) {
@@ -42,7 +42,7 @@ static void cold_join(void) {
   for (int i = 0; i < 2; i++) {
     int pair[2];
     assert(!socketpair(AF_UNIX, SOCK_STREAM, 0, pair));
-    int rc = relay(pair[0], "rtp://239.0.0.1:1234", true);
+    int rc = relay(pair[0], "rtp://239.0.0.1:1234");
     close(pair[0]);
     char data[2048] = {0};
     ssize_t n = recv(pair[1], data, sizeof data - 1, MSG_WAITALL);

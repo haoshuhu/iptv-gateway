@@ -131,8 +131,6 @@ static void handle(int fd, bool v6, uint32_t peer) {
     // Reserve capacity before requesting a fresh replay URL from the platform.
     bool uhd = strcasestr(ch->name, "4K") || strcasestr(ch->name, "8K") ||
                strcasestr(ch->name, "UHD");
-    bool hd = !uhd && (strstr(ch->name, "高清") || strcasestr(ch->name, "HD") ||
-                       strstr(ch->name, "1080"));
     pthread_mutex_lock(&mu);
     bool full = state.active >= cfg.clients ||
                 (uhd && cfg.uhd_clients && active_uhd >= cfg.uhd_clients);
@@ -150,7 +148,7 @@ static void handle(int fd, bool v6, uint32_t peer) {
     int code = stream_url(ch, q, url, sizeof url, time(NULL));
     catalog_release(list);
     if (code == 200)
-      relay(fd, url, hd);
+      relay(fd, url);
     else
       error_response(fd, code);
     pthread_mutex_lock(&mu);

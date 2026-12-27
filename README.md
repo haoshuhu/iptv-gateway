@@ -236,7 +236,6 @@ git submodule status
 | `third_party/patches/rtp2httpd/0003-log-redaction.patch`       | 限制媒体日志中的敏感请求信息                |
 | `third_party/patches/rtp2httpd/0004-router-control-pool.patch` | 降低路由器媒体控制缓冲的分配开销              |
 | `third_party/patches/rtp2httpd/0005-macos-local-batch.patch` | macOS 本机视频发送缓冲 |
-| `third_party/patches/rtp2httpd/0006-multicast-first-packet.patch` | 高清组播新观众加入时先发送第一份有序数据 |
 
 ### 构建与验收代码
 

@@ -3,7 +3,7 @@
 typedef struct {
   FILE *fp;
   long long left;
-  bool chunks, local, hd_live;
+  bool chunks, local;
 #ifdef __APPLE__
   int retry_timeout;
 #endif
@@ -111,13 +111,10 @@ static int open_source(const char *input, Source *s) {
 #endif
     setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
     setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof tv);
-    const char *startup = s->hd_live && s->local && !strncmp(url, "rtp://", 6)
-                              ? "X-Gateway-HD: 1\r\n"
-                              : "";
     int n = fmt(line, sizeof line,
                 "GET %s HTTP/1.1\r\nHost: %s\r\nUser-Agent: "
-                "IPTV-Gateway/1\r\n%sConnection: close\r\n\r\n",
-                target, auth, startup);
+                "IPTV-Gateway/1\r\nConnection: close\r\n\r\n",
+                target, auth);
     if (n < 0 || write_all(fd, line, n)) {
       close(fd);
       return 502;
@@ -303,10 +300,10 @@ done:
 }
 #endif
 
-int relay(int fd, const char *url, bool hd) {
-  bool multicast = !strncmp(url, "rtp://", 6);
-  Source s = {.hd_live = hd && multicast};
+int relay(int fd, const char *url) {
+  Source s = {0};
 #ifdef __APPLE__
+  bool multicast = !strncmp(url, "rtp://", 6);
   struct timespec start, end;
   bool timed = multicast && !clock_gettime(CLOCK_MONOTONIC, &start);
 #endif
@@ -323,7 +320,7 @@ int relay(int fd, const char *url, bool hd) {
     struct pollfd viewer = {fd, POLLIN, 0};
     if (ms >= 4900 && remaining > 5 && poll(&viewer, 1, 0) == 0) {
       note("multicast startup timed out; retrying once");
-      s = (Source){.hd_live = hd, .retry_timeout = remaining};
+      s = (Source){.retry_timeout = remaining};
       code = open_source(url, &s);
     }
   }

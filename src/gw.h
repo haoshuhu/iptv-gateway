@@ -131,7 +131,7 @@ void error_response(int fd, int code);
 int bind_iptv_interface(int fd);
 int socket_local(const char *path, bool server);
 int fetch(const char *url, void *out, size_t cap, size_t *len);
-int relay(int fd, const char *url, bool hd);
+int relay(int fd, const char *url);
 int start_media(void);
 void stop_media(void);
 int monitor_media(void);
