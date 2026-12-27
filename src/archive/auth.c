@@ -679,12 +679,13 @@ static int stb_platform_headers(char *out, size_t cap)
     return n < 0 || (size_t)n >= cap ? -1 : 0;
 }
 
-static int tvod_check(const char *sid)
+enum { TVOD_EMPTY = 2 };
+static int tvod_probe(const char *sid, time_t now)
 {
     if (!sid_ok(sid))
         return 0;
     char s1[32], s2[32], q1[64], q2[64];
-    if (!archive_probe_window(time(NULL), s1, sizeof s1, s2, sizeof s2))
+    if (!archive_probe_window(now, s1, sizeof s1, s2, sizeof s2))
         return -1;
     escape_time(s1, q1, sizeof(q1));
     escape_time(s2, q2, sizeof(q2));
@@ -712,9 +713,35 @@ static int tvod_check(const char *sid)
         if (v && v < end && *v == '"' && json_decode(v, end, url, sizeof url) &&
             !strncmp(url, "rtsp://", 7))
             ok = 1;
+        else {
+            const char *data = trim(r.body);
+            if (!*data || !strcmp(data, "[]") || !strcmp(data, "{}"))
+                ok = TVOD_EMPTY;
+            else
+                note("operator login: replay response missing a valid URL");
+        }
+    } else if (r.status == 200) {
+        note("operator login: replay session unavailable");
+    } else {
+        note("operator login: unexpected replay HTTP status");
     }
     resp_free(&r);
     return ok;
+}
+
+static int tvod_check(const char *sid, time_t *sample)
+{
+    *sample = time(NULL);
+    int result = tvod_probe(sid, *sample);
+    if (result == TVOD_EMPTY) {
+        // Only an empty schedule may trigger one check of the preceding day.
+        note("operator login: empty replay sample, checking previous day");
+        *sample -= 86400;
+        result = tvod_probe(sid, *sample);
+        if (result == TVOD_EMPTY)
+            note("operator login: both replay samples empty");
+    }
+    return result;
 }
 
 static int finish_login(const char *first_url, const char *first_body,
@@ -824,14 +851,10 @@ static int finish_login(const char *first_url, const char *first_body,
     }
     memcpy(sid, cookie, SID_LEN);
     sid[SID_LEN] = 0;
-    if (tvod_check(sid) != 1) {
-        note("operator login: replay probe failed");
-        return -1;
-    }
     return 0;
 }
 
-static int try_auth_dynamic(char *sid, size_t scap)
+static int try_auth_dynamic(char *sid, size_t scap, time_t *sample)
 {
     last_net_error = 0;
     char ue_uid[384], ue_stb[384], ue_type[384];
@@ -913,9 +936,13 @@ static int try_auth_dynamic(char *sid, size_t scap)
     int rc = finish_login(first_url, ar.body, cookie, sizeof(cookie),
                           sid, scap, (char[128]){0}, 128, (char[64]){0}, 64);
     resp_free(&ar);
-    if (rc == 0 && sid_ok(sid))
-        return 0;
-    return -1;
+    if (rc != 0 || !sid_ok(sid))
+        return -1;
+    if (tvod_check(sid, sample) != 1) {
+        note("operator login: replay probe failed");
+        return -1;
+    }
+    return 0;
 }
 
 /* ---- independent session maintenance --------------------------------- */
@@ -929,7 +956,7 @@ static int auth_state = AUTH_STARTING;
 static unsigned long auth_generation, session_version;
 static int ever_ready;
 static char active_sid[SID_LEN + 1];
-static time_t sid_at;
+static time_t sid_at, replay_sample;
 static int checks_done;
 #ifdef GW_TEST_AUTH
 static int test_bypass;
@@ -969,11 +996,12 @@ static void set_auth_state(int st)
     pthread_mutex_unlock(&auth_mu);
 }
 
-static void store_sid(const char *sid)
+static void store_sid(const char *sid, time_t sample)
 {
     pthread_mutex_lock(&auth_mu);
     snprintf(active_sid, sizeof(active_sid), "%s", sid);
     sid_at = time(NULL);
+    replay_sample = sample;
     auth_state = AUTH_READY;
     session_version++;
     ever_ready = 1;
@@ -1008,9 +1036,10 @@ static int login_attempt(void)
     char candidate[SID_LEN + 1];
     memset(candidate, 0, sizeof candidate);
     set_auth_state(AUTH_AUTHENTICATING);
-    int rc = try_auth_dynamic(candidate, sizeof(candidate));
+    time_t sample;
+    int rc = try_auth_dynamic(candidate, sizeof candidate, &sample);
     if (rc == 0) {
-        store_sid(candidate);
+        store_sid(candidate, sample);
         memset(candidate, 0, sizeof candidate);
         return 0;
     }
@@ -1054,7 +1083,7 @@ static void *auth_worker(void *arg)
         char fake[SID_LEN + 1];
         memset(fake, '0', SID_LEN);
         fake[SID_LEN] = 0;
-        store_sid(fake);
+        store_sid(fake, time(NULL));
         memset(fake, 0, sizeof fake);
         // The test bypass is only for the test binary and never performs a
         // portal request or exposes a transport into the production build.
@@ -1087,9 +1116,10 @@ static void *auth_worker(void *arg)
         // successful one, must never postpone the next scheduled signature.
         if (now >= rotate_due) {
             char candidate[SID_LEN + 1] = {0};
-            int rc = try_auth_dynamic(candidate, sizeof candidate);
+            time_t sample;
+            int rc = try_auth_dynamic(candidate, sizeof candidate, &sample);
             if (rc == 0 && sid_ok(candidate)) {
-                store_sid(candidate);
+                store_sid(candidate, sample);
                 note("operator authentication renewed");
                 heartbeat_due = time(NULL) + auth_check_secs;
                 rotate_due = time(NULL) + auth_rotate_secs;
@@ -1193,6 +1223,14 @@ unsigned long auth_session_version(void)
     unsigned long version = auth_state == AUTH_READY ? session_version : 0;
     pthread_mutex_unlock(&auth_mu);
     return version;
+}
+
+time_t auth_replay_sample(unsigned long version)
+{
+    pthread_mutex_lock(&auth_mu);
+    time_t sample = auth_state == AUTH_READY && version == session_version ? replay_sample : 0;
+    pthread_mutex_unlock(&auth_mu);
+    return sample;
 }
 
 static int auth_cookie(char *out, unsigned long *version)

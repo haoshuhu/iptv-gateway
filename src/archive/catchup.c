@@ -134,10 +134,11 @@ static int collect(unsigned long version) {
     return 0;
   }
   char start[40], end[40], qs[128], qe[128];
-  if (!archive_probe_window(time(NULL), start, sizeof start, end, sizeof end)) {
+  time_t sample = auth_replay_sample(version);
+  if (!sample || !archive_probe_window(sample, start, sizeof start, end, sizeof end)) {
     free(next);
     catalog_release(c);
-    return 0;
+    return -2;
   }
   escaped(start, qs, sizeof qs);
   escaped(end, qe, sizeof qe);

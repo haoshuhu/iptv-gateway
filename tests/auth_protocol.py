@@ -12,6 +12,7 @@ import sys
 import tempfile
 import threading
 import time
+from datetime import date, timedelta
 from contextlib import contextmanager
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
@@ -74,6 +75,18 @@ class Portal(http.server.BaseHTTPRequestHandler):
             self.server.tvod_calls += 1
             self.server.tvod_ua = self.headers.get("User-Agent")
             query = parse_qs(urlsplit(self.path).query)
+            if query.get("channelNum") == ["1"] and self.server.login_replies:
+                self._send(self.server.login_replies.pop(0))
+                return
+            if query.get("channelNum") == ["1"] and self.server.empty_once:
+                self.server.empty_once = False
+                self.server.sample_window = query["startTime"]
+                self._send(b"[]")
+                return
+            if query.get("channelNum") == ["1"] and not hasattr(self.server, "fallback_window"):
+                self.server.fallback_window = query["startTime"]
+            if query.get("channelNum") == ["7"] and not hasattr(self.server, "scan_window"):
+                self.server.scan_window = query["startTime"]
             if query.get("channelNum") in (["306"], ["6"]):
                 no = query["channelNum"][0]
                 self.server.replay_queries.append(no)
@@ -218,6 +231,8 @@ def main():
          tempfile.TemporaryDirectory(dir="/tmp") as tmp:
         srv.token_calls = srv.auth_calls = srv.login_calls = srv.tvod_calls = 0
         srv.redirect_calls = 0
+        srv.empty_once = True
+        srv.login_replies = []
         srv.expire_next = False
         threading.Thread(target=srv.serve_forever, daemon=True).start()
         root = Path(tmp)
@@ -255,6 +270,10 @@ def main():
 
             wait_for(lambda: status().get("auth") == "ready", 15)
             assert srv.login_calls >= 1
+            first = date.fromisoformat(srv.sample_window[0][:10])
+            assert date.fromisoformat(srv.fallback_window[0][:10]) == first - timedelta(days=1)
+            wait_for(lambda: hasattr(srv, "scan_window"))
+            assert srv.scan_window == srv.fallback_window
             assert srv.redirect_calls >= 1
             assert srv.challenge_ua == PROFILE["stb_ua"]
             assert srv.auth_ua == PROFILE["stb_ua"]
@@ -293,6 +312,14 @@ def main():
             assert SID not in logs and SID not in body
             assert "FAKE-TOKEN" not in logs
             print("PASS: local challenge login, independent renewal and no value disclosure")
+        for replies in ([b"[]", b"{}"], [b"SessionExpired"]):
+            srv.login_replies = list(replies)
+            before = srv.tvod_calls
+            with gateway(exe, root, env):
+                wait_for(lambda: status().get("auth") == "rejected", 5)
+                assert not status()["auth_ready"] and not srv.login_replies
+                assert srv.tvod_calls == before + len(replies)
+        print("PASS: bounded retry for empty samples, no retry for expired sessions")
         # With a long normal check interval, an external invalidation during a
         # catchup URL lookup must wake the worker for an immediate re-login.
         env["GW_TEST_AUTH_CHECK_SECONDS"] = "600"
