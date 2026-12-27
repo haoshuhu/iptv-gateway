@@ -108,6 +108,10 @@ static int run(const char *cmd) {
 }
 int main(int argc, char **argv) {
   umask(0077);
+  if (argc == 2 && !strcmp(argv[1], "--version")) {
+    puts("iptv-gateway " GW_VERSION);
+    return 0;
+  }
   signal(SIGPIPE, SIG_IGN);
   if ((argc != 2 && argc != 4) || (argc == 4 && strcmp(argv[2], "-C"))) {
     fprintf(stderr, "iptv-gateway init|check|run|start|stop|status|refresh [-C "
