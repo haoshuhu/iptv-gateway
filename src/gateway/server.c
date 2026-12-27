@@ -32,11 +32,8 @@ static void health(int fd, bool http) {
   logo_stats(&h);
   {
     Catalog *list = catalog_acquire();
-    int n = 0;
-    for (int i = 0; list && i < list->n; i++)
-      if (list->row[i].archive || archive_available(&list->row[i]))
-        n++;
-    h.catchup = n;
+    bool flags[MAX_ROWS];
+    h.catchup = archive_flags(list, flags);
     catalog_release(list);
   }
   char b[1200], host[320];

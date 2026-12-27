@@ -7,6 +7,8 @@
 static const Station stations[] = {
 #include "stations.inc"
 };
+_Static_assert(sizeof stations / sizeof stations[0] <= MAX_ROWS,
+               "Allow a replay flag per station");
 _Static_assert(sizeof stations / sizeof stations[0] <= PLATFORM_IMAGES,
                "Allow a logo slot per station");
 const PlatformConfig platform = {

@@ -279,13 +279,36 @@ bool archive_available(const Channel *ch) {
   return found;
 }
 
-int archive_count(void) {
-  if (!auth_ready())
+// collect() walks the catalogue in order. A single pass gives a consistent
+// snapshot for a playlist or health check, with no lock held during output.
+int archive_flags(const Catalog *list, bool flags[MAX_ROWS]) {
+  if (!list)
     return 0;
+  bool ready = auth_ready();
+  int count = 0, cursor = 0;
   pthread_mutex_lock(&archive_mu);
-  int n = archive_n;
+  for (int i = 0; i < list->n; i++) {
+    bool hit = ready && cursor < archive_n &&
+               !strcmp(archive[cursor].no, list->row[i].no);
+    cursor += hit;
+    flags[i] = hit || list->row[i].archive;
+    count += flags[i];
+  }
+  // A replacement catalogue may have removed or reordered stations.
+  if (ready && cursor != archive_n) {
+    for (int i = 0; i < list->n; i++) {
+      if (flags[i])
+        continue;
+      for (int j = cursor; j < archive_n; j++)
+        if (!strcmp(archive[j].no, list->row[i].no)) {
+          flags[i] = true;
+          count++;
+          break;
+        }
+    }
+  }
   pthread_mutex_unlock(&archive_mu);
-  return n;
+  return count;
 }
 
 static int local_stamp(time_t t, char *out, size_t cap) {
