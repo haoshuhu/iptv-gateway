@@ -12,7 +12,20 @@ static Image images[PLATFORM_IMAGES];
 static size_t total;
 static uint64_t tick;
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
-static pthread_mutex_t loader = PTHREAD_MUTEX_INITIALIZER;
+// Download on existing request threads only. Equal keys always serialize.
+static pthread_mutex_t *loader_for(const char *key) {
+#ifdef __APPLE__
+  static pthread_mutex_t lanes[] = {
+      PTHREAD_MUTEX_INITIALIZER, PTHREAD_MUTEX_INITIALIZER,
+      PTHREAD_MUTEX_INITIALIZER, PTHREAD_MUTEX_INITIALIZER};
+  return &lanes[crc32(0, (const Bytef *)key, (uInt)strlen(key)) %
+                (sizeof lanes / sizeof lanes[0])];
+#else
+  (void)key;
+  static pthread_mutex_t loader = PTHREAD_MUTEX_INITIALIZER;
+  return &loader;
+#endif
+}
 
 static const char *image_type(const unsigned char *p, size_t n) {
   if (n >= 8 && !memcmp(p, "\x89PNG\r\n\x1a\n", 8))
@@ -167,14 +180,15 @@ void logo_get(int fd, const char *no, const char *headers) {
   if (strcmp(cfg.logo_mode, "cache") || upstream(url, sizeof url, ch) < 0)
     error_response(fd, 404);
   else if (!serve_cached(fd, ch->logo, false, headers)) {
-    pthread_mutex_lock(&loader);
+    pthread_mutex_t *loader = loader_for(ch->logo);
+    pthread_mutex_lock(loader);
     pthread_mutex_lock(&lock);
     Image *im = find_image(ch->logo);
     bool miss = !im || im->refresh <= time(NULL);
     pthread_mutex_unlock(&lock);
     size_t size = 0;
     unsigned char *once = miss ? load_image(ch, url, &size) : NULL;
-    pthread_mutex_unlock(&loader);
+    pthread_mutex_unlock(loader);
     if (once) {
       response(fd, 200, image_type(once, size), once, size);
       free(once);
