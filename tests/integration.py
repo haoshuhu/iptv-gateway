@@ -83,7 +83,9 @@ class Fixture(http.server.BaseHTTPRequestHandler):
             ).encode()
         elif path == "/xml":
             body = gzip.compress(
-                b'<tv>\n<channel id="001"><display-name>Sample</display-name><icon src="old"/></channel>\n'
+                # Split the channel opener across the 32767-byte input blocks.
+                b"<tv>" + b" " * 32760 +
+                b'<channel id="001"><display-name>Sample</display-name><icon src="old"/></channel>\n'
                 b'<programme channel="001" start="20260101010000 +0000" stop="20260101020000 +0000"><title>Demo</title></programme>\n</tv>\n'
             )
             if getattr(self.server, "updated", False):

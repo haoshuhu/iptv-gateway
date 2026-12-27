@@ -385,6 +385,19 @@ static int render_guide(Output *out, gzFile f, const char *host,
       return got == 0 && gzeof(f) && !used ? 0 : -1;
     used += (size_t)got;
     line[used] = 0;
+    // Programme-only blocks need no XML tag walk. Preserve a split
+    // "<channel " opener for the next read, including compact XMLTV.
+    if (current < 0 && !strstr(line, "<channel ")) {
+      size_t cut = used;
+      char *tail = strrchr(line + (used > 8 ? used - 8 : 0), '<');
+      if (tail && !strncmp(tail, "<channel ", line + used - tail))
+        cut = (size_t)(tail - line);
+      if (emit(out, line, cut))
+        return -1;
+      used -= cut;
+      memmove(line, line + cut, used);
+      continue;
+    }
     char *cursor = line, *start = line, *tag;
     while ((tag = strchr(cursor, '<'))) {
       char *end = strchr(tag, '>');
