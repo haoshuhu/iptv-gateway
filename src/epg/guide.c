@@ -181,24 +181,37 @@ static int inspect(const char *path, bool publish) {
   uint32_t crc = (uint32_t)crc32(0L, Z_NULL, 0);
   uint64_t bytes = 0;
   char buf[32768];
-  while (gzgets(f, buf, sizeof buf)) {
-    size_t len = strlen(buf);
-    crc = (uint32_t)crc32(crc, (const unsigned char *)buf, (uInt)len);
-    bytes += len;
+  size_t kept = 0;
+  int got;
+  while ((got = gzread(f, buf + kept, (unsigned)(sizeof buf - kept - 1))) > 0) {
+    crc = (uint32_t)crc32(crc, (const unsigned char *)buf + kept, (uInt)got);
+    bytes += (unsigned)got;
+    size_t n = kept + (size_t)got;
+    buf[n] = 0;
+    kept = 0;
     for (char *s = buf; (s = strchr(s, '<')); s++) {
       if (!strncmp(s, "<channel ", 9))
         c++;
-      if (!strncmp(s, "<programme ", 11))
+      else if (!strncmp(s, "<programme ", 11))
         p++;
-      if (!strncmp(s, "</tv>", 5))
+      else if (!strncmp(s, "</tv>", 5))
         done = true;
+      else if (buf + n - s < 11 &&
+               (!strncmp(s, "<channel ", buf + n - s) ||
+                !strncmp(s, "<programme ", buf + n - s) ||
+                !strncmp(s, "</tv>", buf + n - s))) {
+        // A tag may straddle reads. Count only the new bytes in the CRC.
+        kept = (size_t)(buf + n - s);
+        memmove(buf, s, kept);
+        break;
+      }
     }
   }
   // gzclose_r alone does not report a previous CRC or data error.
   int err;
   gzerror(f, &err);
-  if (gzclose(f) != Z_OK || err != Z_OK || !done || c < cfg.min_channels ||
-      p < cfg.min_programmes)
+  if (gzclose(f) != Z_OK || got < 0 || err != Z_OK || !done ||
+      c < cfg.min_channels || p < cfg.min_programmes)
     return -1;
   struct stat st;
   if (stat(path, &st) || (publish && rename(path, cfg.guide)))
