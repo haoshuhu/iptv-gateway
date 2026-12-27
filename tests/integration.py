@@ -492,6 +492,12 @@ def main():
         srv.code = 200
         private = root / "defaults.conf"
         default = private.read_text()
+        private.write_text(re.sub(r"(?m)^logo_max_bytes=\d+$", "logo_max_bytes=65536", default))
+        with running(exe, root):
+            wait_for(lambda: health()["ok"])
+            assert len(get("127.0.0.1", v4, "/logo/7")) == 159348
+            assert health()["image_bytes"] == 0
+            print("PASS: an image larger than the cache budget is served without eviction")
         for bad in [
             "https://x.invalid/path",
             "https://x.invalid:65536",

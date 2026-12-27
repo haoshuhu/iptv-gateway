@@ -97,7 +97,8 @@ static bool serve_cached(int fd, const char *key, bool allow_stale) {
     error_response(fd, n ? 503 : 502);
   return true;
 }
-static void load_image(const Channel *ch, const char *url) {
+static unsigned char *load_image(const Channel *ch, const char *url,
+                                 size_t *uncached_size) {
   unsigned char *buf = NULL;
   size_t size = 0;
   // The official 984 PNG is 159,348 bytes. Keep a bounded single download.
@@ -105,6 +106,14 @@ static void load_image(const Channel *ch, const char *url) {
   bool valid = code == 200 && image_type(buf, size);
   pthread_mutex_lock(&lock);
   Image *im = find_image(ch->logo);
+  // A valid image can exceed a small cache budget. Serve it once, without
+  // evicting unrelated logos or holding the loader lock during socket I/O.
+  if (valid && size > (size_t)cfg.logo_max_bytes) {
+    discard(im);
+    pthread_mutex_unlock(&lock);
+    *uncached_size = size;
+    return buf;
+  }
   if (!valid && im) {
     im->refresh = time(NULL) + cfg.logo_retry;
     goto done;
@@ -142,6 +151,7 @@ static void load_image(const Channel *ch, const char *url) {
 done:
   pthread_mutex_unlock(&lock);
   free(buf);
+  return NULL;
 }
 void logo_get(int fd, const char *no) {
   Catalog *c = catalog_acquire();
@@ -155,10 +165,13 @@ void logo_get(int fd, const char *no) {
     Image *im = find_image(ch->logo);
     bool miss = !im || im->refresh <= time(NULL);
     pthread_mutex_unlock(&lock);
-    if (miss)
-      load_image(ch, url);
+    size_t size = 0;
+    unsigned char *once = miss ? load_image(ch, url, &size) : NULL;
     pthread_mutex_unlock(&loader);
-    if (!serve_cached(fd, ch->logo, true))
+    if (once) {
+      response(fd, 200, image_type(once, size), once, size);
+      free(once);
+    } else if (!serve_cached(fd, ch->logo, true))
       error_response(fd, 503);
   }
   catalog_release(c);
