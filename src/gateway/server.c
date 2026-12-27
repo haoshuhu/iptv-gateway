@@ -114,7 +114,7 @@ static void handle(int fd, bool v6, uint32_t peer) {
     if (!key_ok(no) || strlen(no) >= 16)
       error_response(fd, 404);
     else
-      logo_get(fd, no);
+      logo_get(fd, no, space + 1);
   } else if (!strcmp(path, "/tv") || !strcmp(path, "/tv6")) {
     char no[16], url[URL_CAP + 100];
     if (!query(q, "ch", no, sizeof no)) {

@@ -4,6 +4,7 @@ typedef struct {
   char *key;
   unsigned char *bytes;
   size_t size;
+  uint32_t crc;
   time_t refresh;
   uint64_t used;
 } Image;
@@ -77,7 +78,8 @@ void logo_stats(Health *h) {
 }
 // Cache hits never wait for a slow network read. A single loader coalesces
 // simultaneous misses and bounds temporary image storage on small routers.
-static bool serve_cached(int fd, const char *key, bool allow_stale) {
+static bool serve_cached(int fd, const char *key, bool allow_stale,
+                         const char *headers) {
   pthread_mutex_lock(&lock);
   Image *im = find_image(key);
   if (!im || (!allow_stale && im->refresh <= time(NULL))) {
@@ -86,12 +88,15 @@ static bool serve_cached(int fd, const char *key, bool allow_stale) {
   }
   im->used = ++tick;
   size_t n = im->size;
-  unsigned char *copy = n ? malloc(n) : NULL;
+  char tag[40];
+  fmt(tag, sizeof tag, "\"logo-%zx-%08x\"", n, (unsigned)im->crc);
+  bool unchanged = n && matches_etag(headers, tag);
+  unsigned char *copy = n && !unchanged ? malloc(n) : NULL;
   if (copy)
     memcpy(copy, im->bytes, n);
   pthread_mutex_unlock(&lock);
-  if (copy) {
-    response(fd, 200, image_type(copy, n), copy, n);
+  if (unchanged || copy) {
+    cached_response(fd, tag, copy ? image_type(copy, n) : NULL, copy, n);
     free(copy);
   } else
     error_response(fd, n ? 503 : 502);
@@ -104,6 +109,7 @@ static unsigned char *load_image(const Channel *ch, const char *url,
   // The official 984 PNG is 159,348 bytes. Keep a bounded single download.
   int code = fetch_bytes(url, &buf, 160 * 1024, &size);
   bool valid = code == 200 && image_type(buf, size);
+  uint32_t crc = valid ? (uint32_t)crc32(0, buf, (uInt)size) : 0;
   pthread_mutex_lock(&lock);
   Image *im = find_image(ch->logo);
   // A valid image can exceed a small cache budget. Serve it once, without
@@ -144,6 +150,7 @@ static unsigned char *load_image(const Channel *ch, const char *url,
       im->bytes = exact;
       buf = NULL;
       im->size = size;
+      im->crc = crc;
       total += size;
     } else
       discard(im);
@@ -153,13 +160,13 @@ done:
   free(buf);
   return NULL;
 }
-void logo_get(int fd, const char *no) {
+void logo_get(int fd, const char *no, const char *headers) {
   Catalog *c = catalog_acquire();
   const Channel *ch = lookup(c, no);
   char url[URL_CAP + 128];
   if (strcmp(cfg.logo_mode, "cache") || upstream(url, sizeof url, ch) < 0)
     error_response(fd, 404);
-  else if (!serve_cached(fd, ch->logo, false)) {
+  else if (!serve_cached(fd, ch->logo, false, headers)) {
     pthread_mutex_lock(&loader);
     pthread_mutex_lock(&lock);
     Image *im = find_image(ch->logo);
@@ -171,7 +178,7 @@ void logo_get(int fd, const char *no) {
     if (once) {
       response(fd, 200, image_type(once, size), once, size);
       free(once);
-    } else if (!serve_cached(fd, ch->logo, true))
+    } else if (!serve_cached(fd, ch->logo, true, headers))
       error_response(fd, 503);
   }
   catalog_release(c);

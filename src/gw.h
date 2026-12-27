@@ -145,7 +145,10 @@ int fetch_bytes(const char *url, unsigned char **out, size_t cap, size_t *len);
 int save_feed(const char *url, const char *path);
 bool builtin_mode(void);
 void logo_stats(Health *h);
-void logo_get(int fd, const char *no);
+bool matches_etag(const char *headers, const char *etag);
+void cached_response(int fd, const char *etag, const char *mime,
+                     const void *body, size_t size);
+void logo_get(int fd, const char *no, const char *headers);
 void playlist_get(int fd, bool v6);
 int stream_url(const Channel *ch, const char *q, char *url, size_t len,
                time_t now);

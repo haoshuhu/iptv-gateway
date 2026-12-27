@@ -280,48 +280,10 @@ static void release_body(Body *body) {
   if (body && !--body->refs)
     free(body);
 }
-// GET uses weak comparison. Only inspect complete header lines, never the URL.
-static bool matches_etag(const char *headers, const char *etag) {
-  const char *line = strstr(headers, "\r\n");
-  while (line && line[2] != '\r') {
-    line += 2;
-    const char *end = strstr(line, "\r\n");
-    if (!end)
-      break;
-    if (!strncasecmp(line, "If-None-Match:", 14)) {
-      const char *p = line + 14;
-      while (p < end) {
-        p += strspn(p, " \t,");
-        if (p >= end)
-          break;
-        if (*p == '*')
-          return true;
-        if (!strncmp(p, "W/", 2))
-          p += 2;
-        if (*p != '"')
-          break;
-        const char *close = strchr(p + 1, '"');
-        if (!close || close >= end)
-          break;
-        if ((size_t)(close + 1 - p) == strlen(etag) && !memcmp(p, etag, strlen(etag)))
-          return true;
-        p = close + 1;
-      }
-    }
-    line = end;
-  }
-  return false;
-}
 static void send_body(int fd, Slot *slot, Body *body, const char *headers) {
   bool unchanged = matches_etag(headers, body->etag);
-  char head[256];
-  int n = fmt(head, sizeof head,
-              "HTTP/1.1 %s\r\nETag: W/%s\r\nCache-Control: private, no-cache\r\n"
-              "Connection: close\r\n\r\n",
-              unchanged ? "304 Not Modified" : "200 OK\r\nContent-Type: application/gzip",
-              body->etag);
-  if (n > 0 && !write_all(fd, head, n) && !unchanged)
-    write_all(fd, body->data, body->size);
+  cached_response(fd, body->etag, "application/gzip",
+                  unchanged ? NULL : body->data, body->size);
   pthread_mutex_lock(&slot->lock);
   release_body(body);
   pthread_mutex_unlock(&slot->lock);

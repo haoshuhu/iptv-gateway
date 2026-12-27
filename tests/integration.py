@@ -381,10 +381,10 @@ def main():
             assert guides[0] == get("127.0.0.1", v4, "/epgiptv.xml")
             print("PASS: concurrent gzip responses isolate IPv4 and IPv6")
 
-            def conditional(via6, tag=None, authorized=True):
+            def conditional(via6, tag=None, authorized=True, resource="/epgiptv.gz"):
                 c = http.client.HTTPConnection("::1" if via6 else "127.0.0.1",
                                                v6 if via6 else v4, timeout=5)
-                path = "/epgiptv.gz" + ("?token=" + token if via6 and authorized else "")
+                path = resource + ("?token=" + token if via6 and authorized else "")
                 headers = {"If-None-Match": tag} if tag else {}
                 try:
                     c.request("GET", path, headers=headers)
@@ -401,6 +401,14 @@ def main():
             assert status == 200 and tag6 != tag and gzip.decompress(body) == guides[1]
             assert conditional(True, tag6) == (304, tag6, b"")
             assert conditional(True, tag6, authorized=False)[0] == 401
+
+            icon = "/logo/7"
+            status, logo_tag, image = conditional(False, resource=icon)
+            assert status == 200 and logo_tag and len(image) == 159348
+            assert conditional(False, logo_tag, resource=icon) == (304, logo_tag, b"")
+            assert conditional(True, logo_tag, False, icon)[0] == 401
+            assert conditional(True, logo_tag, True, icon) == (304, logo_tag, b"")
+            assert conditional(False, '"other"', resource=icon) == (200, logo_tag, image)
 
             subprocess.run(
                 [
