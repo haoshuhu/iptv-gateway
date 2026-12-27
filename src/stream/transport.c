@@ -4,6 +4,9 @@ typedef struct {
   FILE *fp;
   long long left;
   bool chunks, local, hd_live;
+#ifdef __APPLE__
+  int retry_timeout;
+#endif
   size_t chunk_left;
 } Source;
 static int dial(const char *host, const char *port) {
@@ -102,6 +105,10 @@ static int open_source(const char *input, Source *s) {
     }
 #endif
     struct timeval tv = {cfg.timeout, 0};
+#ifdef __APPLE__
+    if (s->retry_timeout)
+      tv.tv_sec = s->retry_timeout;
+#endif
     setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
     setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof tv);
     const char *startup = s->hd_live && s->local && !strncmp(url, "rtp://", 6)
@@ -297,8 +304,30 @@ done:
 #endif
 
 int relay(int fd, const char *url, bool hd) {
-  Source s = {.hd_live = hd && !strncmp(url, "rtp://", 6)};
+  bool multicast = !strncmp(url, "rtp://", 6);
+  Source s = {.hd_live = hd && multicast};
+#ifdef __APPLE__
+  struct timespec start, end;
+  bool timed = multicast && !clock_gettime(CLOCK_MONOTONIC, &start);
+#endif
   int code = open_source(url, &s);
+#ifdef __APPLE__
+  // A cold multicast join sometimes receives no data for the entire
+  // 5-second worker timeout (patch 0002). Retry the same source once,
+  // before sending anything to the viewer. Do not retry immediate 503s.
+  if (timed && s.local && code == 503 && !stopping &&
+      !clock_gettime(CLOCK_MONOTONIC, &end)) {
+    long ms = (end.tv_sec - start.tv_sec) * 1000 +
+              (end.tv_nsec - start.tv_nsec) / 1000000;
+    int remaining = cfg.timeout - (int)((ms + 999) / 1000);
+    struct pollfd viewer = {fd, POLLIN, 0};
+    if (ms >= 4900 && remaining > 5 && poll(&viewer, 1, 0) == 0) {
+      note("multicast startup timed out; retrying once");
+      s = (Source){.hd_live = hd, .retry_timeout = remaining};
+      code = open_source(url, &s);
+    }
+  }
+#endif
   if (code != 200) {
     error_response(fd, code == 503 ? 503 : 502);
     return -1;

@@ -2,7 +2,71 @@
 #include "platform/platform.h"
 #undef NDEBUG
 #include <assert.h>
+#ifdef __APPLE__
+static void *cold_worker(void *arg) {
+  int listener = *(int *)arg;
+  for (int i = 0; i < 3; i++) {
+    struct pollfd p = {listener, POLLIN, 0};
+    assert(poll(&p, 1, 3000) == 1);
+    int fd = accept(listener, NULL, NULL);
+    assert(fd >= 0);
+    char request[512] = {0};
+    assert(read(fd, request, sizeof request - 1) > 0);
+    assert(strstr(request, "GET /rtp/") && strstr(request, "X-Gateway-HD: 1"));
+    if (i == 1)
+      sleep(5);
+    if (i < 2) {
+      const char reply[] = "HTTP/1.1 503 Busy\r\n\r\n";
+      assert(!write_all(fd, reply, sizeof reply - 1));
+    } else {
+      const char reply[] = "HTTP/1.1 200 OK\r\n\r\n";
+      char ts[1316] = {0};
+      for (int j = 0; j < 7; j++)
+        ts[j * 188] = 0x47;
+      assert(!write_all(fd, reply, sizeof reply - 1));
+      assert(!write_all(fd, ts, sizeof ts));
+    }
+    close(fd);
+  }
+  return NULL;
+}
+static void cold_join(void) {
+  char dir[] = "/tmp/iptv-join-XXXXXX";
+  assert(mkdtemp(dir));
+  assert(fmt(cfg.socket, sizeof cfg.socket, "%s/media", dir) > 0);
+  int listener = socket_local(cfg.socket, true);
+  assert(listener >= 0);
+  cfg.timeout = 12;
+  pthread_t worker;
+  assert(!pthread_create(&worker, NULL, cold_worker, &listener));
+  for (int i = 0; i < 2; i++) {
+    int pair[2];
+    assert(!socketpair(AF_UNIX, SOCK_STREAM, 0, pair));
+    int rc = relay(pair[0], "rtp://239.0.0.1:1234", true);
+    close(pair[0]);
+    char data[2048] = {0};
+    ssize_t n = recv(pair[1], data, sizeof data - 1, MSG_WAITALL);
+    assert(n > 0);
+    if (!i)
+      assert(rc < 0 && strstr(data, "503 Service Unavailable"));
+    else {
+      char *body = strstr(data, "\r\n\r\n");
+      assert(!rc && strstr(data, "200 OK") && body);
+      assert(data + n - (body + 4) == 1316 && body[4] == 0x47);
+    }
+    close(pair[1]);
+  }
+  pthread_join(worker, NULL);
+  close(listener);
+  unlink(cfg.socket);
+  rmdir(dir);
+  puts("PASS: immediate rejection and bounded cold multicast recovery");
+}
+#endif
 int main(void) {
+#ifdef __APPLE__
+  cold_join();
+#endif
   setenv("TZ", "LOC-8", 1);
   tzset();
   cfg.network = 0xc0000200;
