@@ -1,4 +1,5 @@
 #include "archive/auth.h"
+#include "archive/catchup.h"
 #include "platform/platform.h"
 #undef NDEBUG
 #include <assert.h>
@@ -67,6 +68,15 @@ int main(void) {
 #ifdef __APPLE__
   cold_join();
 #endif
+  char from[32], to[32];
+  assert(archive_probe_window(1709222400, from, sizeof from, to, sizeof to));
+  assert(!strcmp(from, "2024-02-29+20:00:00") && !strcmp(to, "2024-02-29+23:00:00"));
+  assert(archive_probe_window(1740758400, from, sizeof from, to, sizeof to));
+  assert(!strcmp(from, "2025-02-28+20:00:00") && !strcmp(to, "2025-02-28+23:00:00"));
+  assert(archive_probe_window(1767196800, from, sizeof from, to, sizeof to));
+  assert(!strcmp(from, "2025-12-31+20:00:00") && !strcmp(to, "2025-12-31+23:00:00"));
+  assert(archive_probe_window(1767196799, from, sizeof from, to, sizeof to));
+  assert(!strcmp(from, "2025-12-30+20:00:00") && !strcmp(to, "2025-12-30+23:00:00"));
   setenv("TZ", "LOC-8", 1);
   tzset();
   cfg.network = 0xc0000200;

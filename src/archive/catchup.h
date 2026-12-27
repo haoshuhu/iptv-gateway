@@ -1,5 +1,6 @@
 #pragma once
 #include "gw.h"
+bool archive_probe_window(time_t now, char *start, size_t s, char *end, size_t e);
 void archive_start(void);
 void archive_stop(void);
 bool archive_available(const Channel *ch);

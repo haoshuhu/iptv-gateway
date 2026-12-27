@@ -2,6 +2,7 @@
  * from the local stbauth project; personal values live only in user.conf. */
 #include "gw.h"
 #include "archive/auth.h"
+#include "archive/catchup.h"
 #include "epg/parser.h"
 #include <syslog.h>
 
@@ -682,17 +683,9 @@ static int tvod_check(const char *sid)
 {
     if (!sid_ok(sid))
         return 0;
-    time_t t = time(NULL) + 8 * 3600;
-    struct tm tm;
-    gmtime_r(&t, &tm);
-    tm.tm_mday -= 1;
-    tm.tm_hour = 20;
-    tm.tm_min = 0;
-    tm.tm_sec = 0;
     char s1[32], s2[32], q1[64], q2[64];
-    strftime(s1, sizeof(s1), "%Y-%m-%d+%H:%M:%S", &tm);
-    tm.tm_hour = 23;
-    strftime(s2, sizeof(s2), "%Y-%m-%d+%H:%M:%S", &tm);
+    if (!archive_probe_window(time(NULL), s1, sizeof s1, s2, sizeof s2))
+        return -1;
     escape_time(s1, q1, sizeof(q1));
     escape_time(s2, q2, sizeof(q2));
     char path[512];

@@ -53,23 +53,14 @@ static void strip_window(const char *src, char *dst, size_t cap) {
  * service normally has complete recordings.  It tells whether the account
  * has a catch-up stream for the channel; per-request time availability still
  * belongs to the operator and is checked when a player asks for a time. */
-static int example_window(char *start, size_t s, char *end, size_t e) {
-  time_t now = time(NULL);
+bool archive_probe_window(time_t now, char *start, size_t s, char *end, size_t e) {
+  // Tianjin uses UTC+8. Subtract a day before conversion to normalize month ends.
+  time_t yesterday = now - 16 * 3600;
   struct tm tm;
-  localtime_r(&now, &tm);
-  tm.tm_mday -= 1;
-  tm.tm_hour = 20;
-  tm.tm_min = 0;
-  tm.tm_sec = 0;
-  tm.tm_isdst = -1;
-  time_t t = mktime(&tm);
-  time_t endt = t + 3 * 3600;
-  struct tm a, b;
-  localtime_r(&t, &a);
-  localtime_r(&endt, &b);
-  strftime(start, s, "%Y-%m-%d+%H:%M:%S", &a);
-  strftime(end, e, "%Y-%m-%d+%H:%M:%S", &b);
-  return 0;
+  if (!gmtime_r(&yesterday, &tm))
+    return false;
+  return strftime(start, s, "%Y-%m-%d+20:00:00", &tm) &&
+         strftime(end, e, "%Y-%m-%d+23:00:00", &tm);
 }
 
 static void escaped(const char *s, char *out, size_t cap) {
@@ -143,7 +134,11 @@ static int collect(unsigned long version) {
     return 0;
   }
   char start[40], end[40], qs[128], qe[128];
-  example_window(start, sizeof start, end, sizeof end);
+  if (!archive_probe_window(time(NULL), start, sizeof start, end, sizeof end)) {
+    free(next);
+    catalog_release(c);
+    return 0;
+  }
   escaped(start, qs, sizeof qs);
   escaped(end, qe, sizeof qe);
   int n = 0, invalid = 0, failed = 0;
