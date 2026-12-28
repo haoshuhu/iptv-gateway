@@ -30,10 +30,14 @@ void *scheduler(void *arg) {
   time_t due = 0;
   unsigned handled = 0;
   bool first = true;
+#ifdef GW_ROUTER
+  int deferred = 0;
+#endif
   if (guide) {
     pthread_mutex_lock(&mu);
     // A catalogue upgrade may add stations after today's scheduled refresh.
-    time_t saved = builtin_mode() && state.epg_channels != state.channels
+    time_t saved = builtin_mode() && (state.epg_channels != state.channels ||
+                                      guide_report.missing)
                        ? 0
                        : state.epg_at;
     pthread_mutex_unlock(&mu);
@@ -58,7 +62,22 @@ void *scheduler(void *arg) {
       guide_warm();
     }
 #endif
+#ifdef GW_ROUTER
+    // Never delay first availability or manual refresh. Bound the deferral
+    // so that a TV left on overnight cannot starve a daily guide update.
+    pthread_mutex_lock(&mu);
+    bool defer = guide && state.active_uhd && state.programmes;
+    pthread_mutex_unlock(&mu);
+    if (defer && due <= now && handled == requested && deferred < 300) {
+      deferred++;
+      sleep(1);
+      continue;
+    }
+#endif
     if (due <= now || handled != requested) {
+#ifdef GW_ROUTER
+      deferred = 0;
+#endif
       first = false;
       handled = requested;
       pthread_mutex_lock(&mu);

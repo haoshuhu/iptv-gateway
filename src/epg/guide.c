@@ -60,7 +60,8 @@ static bool timestamp(char *out, const char *in) {
     return false;
   return fmt(out, 16, "%04d%02d%02d%02d%02d%02d", y, m, d, h, mm, s) == 14;
 }
-static int write_programmes(gzFile f, Row *r, const char *data, size_t n) {
+static int write_programmes(gzFile f, Row *r, const char *data, size_t n,
+                            const char *date) {
   const char *end = data + n, *p = json_value(data, end, "programs");
   if (!p)
     return 0;
@@ -69,6 +70,7 @@ static int write_programmes(gzFile f, Row *r, const char *data, size_t n) {
   if (p == end)
     return 0;
   int written = 0;
+  char last[16] = "";
   p++;
   int offset = abs(cfg.utc_offset);
   char zone[16];
@@ -86,33 +88,172 @@ static int write_programmes(gzFile f, Row *r, const char *data, size_t n) {
     if (field(p, e, "text", title, sizeof title) &&
         field(p, e, "starttime", from, sizeof from) &&
         field(p, e, "endtime", to, sizeof to) && timestamp(b, from) &&
-        timestamp(z, to) && strcmp(z, b) > 0) {
-      xml_escape(title, x, sizeof x);
-      if (gzprintf(f,
-                   "  <programme channel=\"%s\" start=\"%s %s\" stop=\"%s "
-                   "%s\"><title lang=\"zh\">%s</title></programme>\n",
-                   r->id, b, zone, z, zone, x) <= 0)
-        return -1;
+        timestamp(z, to) && strcmp(z, b) > 0 && !strncmp(from, date, 10) &&
+        !strncmp(to, date, 10)) {
+      if (!written && strcmp(b + 8, "000000"))
+        return 0;
+      strcpy(last, z);
+      if (f) {
+        xml_escape(title, x, sizeof x);
+        if (gzprintf(f,
+                     "  <programme channel=\"%s\" start=\"%s %s\" stop=\"%s "
+                     "%s\"><title lang=\"zh\">%s</title></programme>\n",
+                     r->id, b, zone, z, zone, x) <= 0)
+          return -1;
+      }
       written++;
-    }
+    } else
+      return 0;
     p = e + 1;
   }
-  return written;
+  return p < end && *p == ']' && !strcmp(last + 8, "235959") ? written : 0;
 }
-static int emit_day(gzFile f, Row *r, const char *date) {
+GuideReport guide_report;
+
+// Consume the gateway's previous XMLTV stream in catalogue/date order.
+// Only one programme line is retained, even for a 30-day window.
+typedef struct {
+  gzFile file;
+  char line[4608], id[64], date[9];
+  int row;
+  bool invalid;
+} Previous;
+
+static void advance(Previous *old, Row *rows, int n) {
+  old->date[0] = 0;
+  while (old->file && gzgets(old->file, old->line, sizeof old->line)) {
+    if (!strchr(old->line, '\n')) {
+      old->invalid = true;
+      break;
+    }
+    if (strncmp(old->line, "  <programme ", 13))
+      continue;
+    if (sscanf(old->line, "  <programme channel=\"%63[^\"]\" start=\"%8[0-9]",
+               old->id, old->date) != 2 ||
+        strlen(old->date) != 8 || !strstr(old->line, "</programme>")) {
+      old->invalid = true;
+      break;
+    }
+    while (old->row < n && strcmp(rows[old->row].id, old->id))
+      old->row++;
+    if (old->row == n)
+      break;
+    return;
+  }
+  int err = Z_OK;
+  if (old->file)
+    gzerror(old->file, &err);
+  old->invalid |= err != Z_OK && err != Z_STREAM_END;
+  old->row = n;
+}
+
+static void gap(GuideReport *report, const Row *r, const char *day, int d) {
+  if (d > 0) {
+    report->future++;
+    return;
+  }
+  report->missing++;
+  size_t used = strlen(report->gaps);
+  if (sizeof report->gaps - used > 32)
+    fmt(report->gaps + used, sizeof report->gaps - used, "%s%s/%s",
+        used ? "  " : "", r->no, day);
+}
+
+// Validate the entire calibrated day before emitting any part of it.
+static int emit_day(gzFile f, Row *r, const char *date, GuideReport *report) {
   char url[URL_CAP];
   if (!day_address(url, sizeof url, date, r->epg))
     return -1;
   unsigned char *data = NULL;
   size_t len;
+  report->requests++;
   int code = fetch_bytes(url, &data, 768U * 1024, &len);
-  int count = code == 200 && len ? write_programmes(f, r, (char *)data, len)
-              : code == 404      ? 0
-                                 : -1;
+  int count = code == 200 && len
+                  ? write_programmes(NULL, r, (char *)data, len, date)
+              : code == 404 ? 0
+                            : -1;
+  if (count > 0)
+    count = write_programmes(f, r, (char *)data, len, date) > 0 ? count : -2;
   free(data);
   return count;
 }
-static int from_days(const char *tmp, time_t start) {
+
+static int calendar(gzFile out, Row *rows, int n, time_t start,
+                    GuideReport *report) {
+  pthread_mutex_lock(&mu);
+  bool published = state.epg_at != 0;
+  pthread_mutex_unlock(&mu);
+  Previous old = {.file = published ? gzopen(cfg.guide, "rb") : NULL};
+  advance(&old, rows, n);
+  struct tm tm;
+  localtime_r(&start, &tm);
+  bool full = tm.tm_wday == 0;
+  int fail = 0, rc = 0;
+  for (int i = 0; i < n && !rc; i++) {
+    if (!key_ok(rows[i].epg))
+      continue;
+    for (int d = -cfg.epg_days_back; d <= cfg.epg_days_ahead; d++) {
+      if (stopping || (out && time(NULL) - start >= cfg.epg_deadline)) {
+        rc = -1;
+        break;
+      }
+      time_t t = start + d * 86400;
+      localtime_r(&t, &tm);
+      char day[16], key[16];
+      strftime(day, sizeof day, "%Y-%m-%d", &tm);
+      strftime(key, sizeof key, "%Y%m%d", &tm);
+      while (old.row < i || (old.row == i && strcmp(old.date, key) < 0))
+        advance(&old, rows, n);
+      bool have = old.row == i && !strcmp(old.date, key);
+      int count = 0;
+      if (out && (!have || full || d >= -1)) {
+#ifdef GW_ROUTER
+        pthread_mutex_lock(&mu);
+        int delay = state.active_uhd ? 100000 : state.active ? 20000 : 0;
+        pthread_mutex_unlock(&mu);
+        if (delay)
+          usleep(delay);
+#endif
+        count = emit_day(out, &rows[i], day, report);
+        if (count <= 0 && d <= 0 && !stopping && count != -2 &&
+            time(NULL) - start < cfg.epg_deadline) {
+          usleep(100000);
+          report->retries++;
+          count = emit_day(out, &rows[i], day, report);
+        }
+        if (count == -2) {
+          rc = -1;
+          break;
+        }
+        fail = count < 0 ? fail + 1 : 0;
+        if (fail >= cfg.max_failures) {
+          rc = -1;
+          break;
+        }
+        if (count <= 0 && have)
+          report->fallback++;
+      }
+      if (count <= 0 && !have)
+        gap(report, &rows[i], day, d);
+      if (have && count <= 0 && out)
+        report->reused++;
+      while (old.row == i && !strcmp(old.date, key)) {
+        if (out && count <= 0 && gzputs(out, old.line) < 0) {
+          rc = -1;
+          break;
+        }
+        advance(&old, rows, n);
+      }
+      if (rc)
+        break;
+    }
+  }
+  if (old.file && gzclose(old.file) != Z_OK)
+    rc = -1;
+  return old.invalid ? -1 : rc;
+}
+
+static int from_days(const char *tmp, time_t start, GuideReport *report) {
   int n;
   Row *rows = snapshot(&n);
   if (!rows || !n) {
@@ -142,29 +283,7 @@ static int from_days(const char *tmp, time_t start) {
       }
     gzputs(g, "</channel>\n");
   }
-  int fail = 0, rc = 0;
-  for (int i = 0; i < n && !rc; i++)
-    if (key_ok(rows[i].epg)) {
-      for (int d = -cfg.epg_days_back; d <= cfg.epg_days_ahead; d++) {
-        if (stopping || time(NULL) - start >= cfg.epg_deadline) {
-          rc = -1;
-          break;
-        }
-        time_t t = start + d * 86400;
-        struct tm tm;
-        localtime_r(&t, &tm);
-        char day[16];
-        strftime(day, sizeof day, "%Y-%m-%d", &tm);
-        if (emit_day(g, &rows[i], day) < 0)
-          fail++;
-        else
-          fail = 0;
-        if (fail >= cfg.max_failures) {
-          rc = -1;
-          break;
-        }
-      }
-    }
+  int rc = calendar(g, rows, n, start, report);
   free(rows);
   gzputs(g, "</tv>\n");
   if (gzclose(g) != Z_OK)
@@ -196,10 +315,9 @@ static int inspect(const char *path, bool publish) {
         p++;
       else if (!strncmp(s, "</tv>", 5))
         done = true;
-      else if (buf + n - s < 11 &&
-               (!strncmp(s, "<channel ", buf + n - s) ||
-                !strncmp(s, "<programme ", buf + n - s) ||
-                !strncmp(s, "</tv>", buf + n - s))) {
+      else if (buf + n - s < 11 && (!strncmp(s, "<channel ", buf + n - s) ||
+                                    !strncmp(s, "<programme ", buf + n - s) ||
+                                    !strncmp(s, "</tv>", buf + n - s))) {
         // A tag may straddle reads. Count only the new bytes in the CRC.
         kept = (size_t)(buf + n - s);
         memmove(buf, s, kept);
@@ -226,8 +344,20 @@ static int inspect(const char *path, bool publish) {
   pthread_mutex_unlock(&mu);
   return 0;
 }
-int guide_restore(void) { return inspect(cfg.guide, false); }
+int guide_restore(void) {
+  if (inspect(cfg.guide, false))
+    return -1;
+  if (builtin_mode()) {
+    int n;
+    Row *rows = snapshot(&n);
+    if (rows && n)
+      calendar(NULL, rows, n, state.epg_at, &guide_report);
+    free(rows);
+  }
+  return 0;
+}
 int guide_build(void) {
+  GuideReport report = {0};
   time_t t = time(NULL);
   char tmp[PATH_CAP + 8];
   fmt(tmp, sizeof tmp, "%s.tmp", cfg.guide);
@@ -237,10 +367,14 @@ int guide_build(void) {
     rc = save_source(cfg.xmltv, tmp, t + cfg.epg_deadline);
   else
 #endif
-  if (*platform.day)
-    rc = from_days(tmp, t);
-  if (!rc && time(NULL) - t <= cfg.epg_deadline && inspect(tmp, true) == 0)
+      if (*platform.day)
+    rc = from_days(tmp, t, &report);
+  if (!rc && time(NULL) - t <= cfg.epg_deadline && inspect(tmp, true) == 0) {
+    pthread_mutex_lock(&mu);
+    guide_report = report;
+    pthread_mutex_unlock(&mu);
     return 0;
+  }
   unlink(tmp);
   return -1;
 }
@@ -466,8 +600,8 @@ void guide_get(int fd, bool gzip, bool v6, const char *headers) {
 #ifdef GUIDE_LIMIT
   if (gzip) {
     out.body = malloc(sizeof(Body) + GUIDE_LIMIT);
-    if (out.body && deflateInit2(&out.stream, GUIDE_LEVEL, Z_DEFLATED, 15 + 16, 8,
-                                 Z_DEFAULT_STRATEGY) == Z_OK) {
+    if (out.body && deflateInit2(&out.stream, GUIDE_LEVEL, Z_DEFLATED, 15 + 16,
+                                 8, Z_DEFAULT_STRATEGY) == Z_OK) {
       out.stream.next_out = out.body->data;
       out.capacity = out.stream.avail_out = GUIDE_LIMIT;
       int rc = render_guide(&out, f, host, list, v6);

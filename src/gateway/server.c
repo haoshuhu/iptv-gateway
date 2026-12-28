@@ -1,12 +1,12 @@
-#include "gw.h"
 #include "archive/auth.h"
 #include "archive/catchup.h"
+#include "gw.h"
 typedef struct {
   int fd;
   bool v6;
   uint32_t ip;
 } Client;
-static int connections, active_uhd;
+static int connections;
 // Availability of an advertised entry does not establish playback rights.
 static const char *source_archive_status(const Health *h) {
 #ifndef GW_TEST_FEED
@@ -27,6 +27,7 @@ static const char *source_archive_status(const Health *h) {
 static void health(int fd, bool http) {
   pthread_mutex_lock(&mu);
   Health h = state;
+  GuideReport report = guide_report;
   pthread_mutex_unlock(&mu);
   auth_health(&h);
   logo_stats(&h);
@@ -38,26 +39,31 @@ static void health(int fd, bool http) {
   }
   char b[1200], host[320];
   time_t now = time(NULL);
-  int n =
-      fmt(b, sizeof b,
-          "{\"ok\":%s,\"channels\":%d,\"catchup\":%d,\"logo_ready\":%d,\"image_"
-          "count\":%d,\"image_bytes\":%d,\"epg_"
-          "chans\":%d,\"epg_progs\":%d,"
-          "\"new_channels\":%d,\"active\":%d,\"media_up\":%d,\"source_error\":%"
-          "d,\"epg_fail\":%d,"
-          "\"refreshing\":%d,\"epg_busy\":%d,\"source_age\":%ld,\"epg_age\":%"
-          "ld,\"uptime\":%ld,\"v6_ready\":%s,\"archive_status\":\"%s\","
-          "\"auth\":\"%s\",\"auth_ready\":%s,\"auth_age\":%d,\"epg_heartbeats\":%d}\n",
-          h.channels && h.media_up && h.programmes && h.auth_ready ? "true" : "false",
-          h.channels, h.catchup, h.logos, h.image_count, h.image_bytes,
-          h.epg_channels, h.programmes, h.discovered, h.active, h.media_up,
-          h.source_fail, h.epg_fail, h.source_busy, h.epg_busy,
-          h.synced ? (long)(now - h.synced) : -1L,
-          h.epg_at ? (long)(now - h.epg_at) : -1L, (long)(now - h.started),
-          h.v6_listening && origin(true, host, sizeof host) >= 0 ? "true" : "false",
-          source_archive_status(&h), auth_state_name(h.auth_state),
-          h.auth_ready ? "true" : "false",
-          h.auth_since ? (int)(now - h.auth_since) : -1, h.auth_checks);
+  int n = fmt(
+      b, sizeof b,
+      "{\"ok\":%s,\"channels\":%d,\"catchup\":%d,\"logo_ready\":%d,\"image_"
+      "count\":%d,\"image_bytes\":%d,\"epg_"
+      "chans\":%d,\"epg_progs\":%d,"
+      "\"new_channels\":%d,\"active\":%d,\"media_up\":%d,\"source_error\":%"
+      "d,\"epg_fail\":%d,"
+      "\"refreshing\":%d,\"epg_busy\":%d,\"source_age\":%ld,\"epg_age\":%"
+      "ld,\"uptime\":%ld,\"v6_ready\":%s,\"archive_status\":\"%s\","
+      "\"auth\":\"%s\",\"auth_ready\":%s,\"auth_age\":%d,\"epg_heartbeats\":%d,"
+      "\"epg_missing\":%d,\"epg_future_empty\":%d,\"epg_reused\":%d,"
+      "\"epg_fallback\":%d,\"epg_requests\":%d,\"epg_retries\":%d}\n",
+      h.channels && h.media_up && h.programmes && h.auth_ready ? "true"
+                                                               : "false",
+      h.channels, h.catchup, h.logos, h.image_count, h.image_bytes,
+      h.epg_channels, h.programmes, h.discovered, h.active, h.media_up,
+      h.source_fail, h.epg_fail, h.source_busy, h.epg_busy,
+      h.synced ? (long)(now - h.synced) : -1L,
+      h.epg_at ? (long)(now - h.epg_at) : -1L, (long)(now - h.started),
+      h.v6_listening && origin(true, host, sizeof host) >= 0 ? "true" : "false",
+      source_archive_status(&h), auth_state_name(h.auth_state),
+      h.auth_ready ? "true" : "false",
+      h.auth_since ? (int)(now - h.auth_since) : -1, h.auth_checks,
+      report.missing, report.future, report.reused, report.fallback,
+      report.requests, report.retries);
   if (http)
     response(fd, 200, "application/json", b, n);
   else
@@ -133,11 +139,11 @@ static void handle(int fd, bool v6, uint32_t peer) {
                strcasestr(ch->name, "UHD");
     pthread_mutex_lock(&mu);
     bool full = state.active >= cfg.clients ||
-                (uhd && cfg.uhd_clients && active_uhd >= cfg.uhd_clients);
+                (uhd && cfg.uhd_clients && state.active_uhd >= cfg.uhd_clients);
     if (!full) {
       state.active++;
       if (uhd)
-        active_uhd++;
+        state.active_uhd++;
     }
     pthread_mutex_unlock(&mu);
     if (full) {
@@ -154,7 +160,7 @@ static void handle(int fd, bool v6, uint32_t peer) {
     pthread_mutex_lock(&mu);
     state.active--;
     if (uhd)
-      active_uhd--;
+      state.active_uhd--;
     pthread_mutex_unlock(&mu);
   } else
     error_response(fd, 404);

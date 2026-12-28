@@ -163,24 +163,24 @@ static int collect(unsigned long version) {
     char url[1024];
     int rc = resolve_replay(ch, qs, qe, url, sizeof url);
     // Retry only the failed station. Do not carry a URL across logins.
-     if ((rc == -1 || rc == -3) && auth_session_version() == version &&
-         !archive_stop_flag && !stopping) {
-       usleep(150000);
-       rc = resolve_replay(ch, qs, qe, url, sizeof url);
-     }
-     if (rc == -2 || auth_session_version() != version) {
+    if ((rc == -1 || rc == -3) && auth_session_version() == version &&
+        !archive_stop_flag && !stopping) {
+      usleep(150000);
+      rc = resolve_replay(ch, qs, qe, url, sizeof url);
+    }
+    if (rc == -2 || auth_session_version() != version) {
       invalid = 1;
       break;
     }
     if (rc < 0) {
-       if (++failed >= 3)
-         break;
-       if (find_url(ch, version, url, sizeof url))
-         rc = 1;
-     } else {
-       failed = 0;
-     }
-     if (rc == 1) {
+      if (++failed >= 3)
+        break;
+      if (find_url(ch, version, url, sizeof url))
+        rc = 1;
+    } else {
+      failed = 0;
+    }
+    if (rc == 1) {
       fmt(next[n].no, sizeof next[n].no, "%s", ch->no);
       fmt(next[n].url, sizeof next[n].url, "%s", url);
       n++;

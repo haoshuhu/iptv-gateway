@@ -77,11 +77,12 @@ typedef struct {
 #define S(n, l) char n[l];
   OPTIONS(S)
 #ifdef GW_TEST_FEED
-  S(catalogue,16) S(channels,PATH_CAP) S(playlist,URL_CAP) S(xmltv,URL_CAP)
+  S(catalogue, 16)
+  S(channels, PATH_CAP) S(playlist, URL_CAP) S(xmltv, URL_CAP)
 #endif
-  AUTH(S)
+      AUTH(S)
 #undef S
-  char access_token[129];
+          char access_token[129];
   char dir[PATH_CAP], token_path[PATH_CAP], media[PATH_CAP], socket[104],
       control[104], guide[PATH_CAP], cache[PATH_CAP];
   uint32_t network, mask;
@@ -99,6 +100,7 @@ typedef struct {
 typedef struct {
   int channels, catchup, logos, programmes, epg_channels, discovered, active,
       source_fail, epg_fail;
+  int active_uhd;
   int source_busy, epg_busy, media_up, image_count, image_bytes;
   int auth_state, auth_ready, auth_since, auth_checks;
   int v6_listening;
@@ -153,6 +155,11 @@ void logo_get(int fd, const char *no, const char *headers);
 void playlist_get(int fd, bool v6);
 int stream_url(const Channel *ch, const char *q, char *url, size_t len,
                time_t now);
+typedef struct {
+  int missing, future, reused, fallback, requests, retries;
+  char gaps[1536];
+} GuideReport;
+extern GuideReport guide_report; // protected by mu
 int guide_build(void);
 int guide_restore(void);
 #ifdef __APPLE__

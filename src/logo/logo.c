@@ -95,7 +95,7 @@ static bool serve_cached(int fd, const char *key, bool allow_stale,
                          const char *headers) {
   pthread_mutex_lock(&lock);
   Image *im = find_image(key);
-  if (!im || (!allow_stale && im->refresh <= time(NULL))) {
+  if (!im || ((!allow_stale || !im->size) && im->refresh <= time(NULL))) {
     pthread_mutex_unlock(&lock);
     return false;
   }
@@ -177,9 +177,15 @@ void logo_get(int fd, const char *no, const char *headers) {
   Catalog *c = catalog_acquire();
   const Channel *ch = lookup(c, no);
   char url[URL_CAP + 128];
+  bool stale_ok = false;
+#ifdef GW_ROUTER
+  pthread_mutex_lock(&mu);
+  stale_ok = state.active_uhd > 0;
+  pthread_mutex_unlock(&mu);
+#endif
   if (strcmp(cfg.logo_mode, "cache") || upstream(url, sizeof url, ch) < 0)
     error_response(fd, 404);
-  else if (!serve_cached(fd, ch->logo, false, headers)) {
+  else if (!serve_cached(fd, ch->logo, stale_ok, headers)) {
     pthread_mutex_t *loader = loader_for(ch->logo);
     pthread_mutex_lock(loader);
     pthread_mutex_lock(&lock);
