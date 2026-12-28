@@ -17,6 +17,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
+from forward import LoopbackServer
 from integration import configure, get, port, wait_for
 
 SID = "0123456789abcdef0123456789abcdef"
@@ -60,6 +61,10 @@ class Portal(http.server.BaseHTTPRequestHandler):
             self._send("GetAuthInfo('VALIDCHALLENGE')".encode())
         elif path.endswith("/heartbeat.jsp"):
             self.server.heartbeats = getattr(self.server, "heartbeats", 0) + 1
+            if self.server.heartbeats == 1:
+                # Record ordering here. A slow status subprocess may not return
+                # until after the next scheduled login on a loaded runner.
+                self.server.logins_at_first_heartbeat = self.server.login_calls
             self.server.heartbeat_path = self.path
             self.server.heartbeat_cookie_ok = self.headers.get("Cookie") == f"JSESSIONID={SID}"
             self.server.heartbeat_ua = self.headers.get("User-Agent")
@@ -240,7 +245,7 @@ def replay_primary(exe, root, env, srv):
 
 def main():
     exe = Path(sys.argv[1]).resolve()
-    with http.server.ThreadingHTTPServer(("127.0.0.1", 0), Portal) as srv, \
+    with LoopbackServer(("127.0.0.1", 0), Portal) as srv, \
          tempfile.TemporaryDirectory(dir="/tmp") as tmp:
         srv.token_calls = srv.auth_calls = srv.login_calls = srv.tvod_calls = 0
         srv.redirect_calls = 0
@@ -273,7 +278,7 @@ def main():
         env["GW_TEST_AUTH_PORTAL"] = f"127.0.0.1:{srv.server_port}"
         env["GW_TEST_AUTH_EPG"] = f"127.0.0.1:{srv.server_port}"
         env["GW_TEST_AUTH_CHECK_SECONDS"] = "1"
-        env["GW_TEST_AUTH_ROTATE_SECONDS"] = "3"
+        env["GW_TEST_AUTH_ROTATE_SECONDS"] = "5"
         with gateway(exe, root, env):
             def status():
                 result = subprocess.run(
@@ -302,7 +307,7 @@ def main():
             # No player request is made while waiting.  Renewal has to be
             # scheduled by the auth thread alone.
             wait_for(lambda: status().get("epg_heartbeats", 0) >= 1, 5)
-            assert srv.login_calls == 1
+            assert srv.logins_at_first_heartbeat == 1
             assert srv.heartbeat_path == "/iptvepg/datasource/heartbeat.jsp?playingigmp="
             assert srv.heartbeat_cookie_ok and srv.heartbeat_ua == PROFILE["stb_ua"]
             wait_for(lambda: srv.auth_calls >= 2, 8)

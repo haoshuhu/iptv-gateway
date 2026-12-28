@@ -507,7 +507,7 @@ JSESSIONID 像平台发给终端的临时通行证，不需要用户抄进配置
 
 排查时临时设 `log_level=3`，看 `replay` 事件的频道、起止时间、取址结果 `fresh` 和来源 `source`。来源 `primary` 表示本次取址，`archive` 表示复用缓存，`none` 表示拒绝。结果 1 表示取到地址，0 表示空结果，-1 表示请求失败，-2 表示会话不可用，-3 表示响应或地址格式校验失败。事件只记录这些字段。排查后恢复原日志级别。
 
-对应代码见 [catchup.c · valid_replay L78–86](../src/archive/catchup.c#L78-L86) · [catchup.c · resolve_replay L90–123](../src/archive/catchup.c#L90-L123) · [catchup.c · collect L138–209](../src/archive/catchup.c#L138-L209) · [catchup.c · find_url L125–136](../src/archive/catchup.c#L125-L136) · [catchup.c · archive_stream_url L366–413](../src/archive/catchup.c#L366-L413) · [auth_protocol.py · replay_primary L165–238](../tests/auth_protocol.py#L165-L238)。
+对应代码见 [catchup.c · valid_replay L78–86](../src/archive/catchup.c#L78-L86) · [catchup.c · resolve_replay L90–123](../src/archive/catchup.c#L90-L123) · [catchup.c · collect L138–209](../src/archive/catchup.c#L138-L209) · [catchup.c · find_url L125–136](../src/archive/catchup.c#L125-L136) · [catchup.c · archive_stream_url L366–413](../src/archive/catchup.c#L366-L413) · [auth_protocol.py · replay_primary L170–243](../tests/auth_protocol.py#L170-L243)。
 
 ##### easip 和 networkid 是谁先发的？
 

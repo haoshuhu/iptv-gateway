@@ -21,7 +21,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
-from forward import forward
+from forward import LoopbackServer, forward
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
@@ -255,9 +255,9 @@ def main():
             print("PASS: official source only, display numbers, legacy stock defaults and runtime")
         print("PASS: production build has no auth test switch and requires user.conf")
     os.environ["GW_TEST_AUTH_BYPASS"] = "1"
-    http.server.ThreadingHTTPServer.request_queue_size = 256
+    LoopbackServer.request_queue_size = 256
     with (
-        http.server.ThreadingHTTPServer(("127.0.0.1", 0), Fixture) as srv,
+        LoopbackServer(("127.0.0.1", 0), Fixture) as srv,
         tempfile.TemporaryDirectory(dir="/tmp") as temp,
     ):
         srv.n = 0
