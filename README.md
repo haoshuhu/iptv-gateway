@@ -1,6 +1,8 @@
 # 天津联通 IPTV 网关
 
-> **本地测试版 1.2.6**　运行 `iptv-gateway --version` 核对版本。在 Mac 使用 Clash 虚拟网卡时，可在 `defaults.conf` 把 `iptv_interface` 设为接入天津联通的网卡，例如 `en0`。留空跟随系统路由。它独立于选择 IPv6 地址的 `interface`。
+> **开发版 1.2.7**　运行 `iptv-gateway --version` 核对版本。在 Mac 使用 Clash 虚拟网卡时，可在 `defaults.conf` 把 `iptv_interface` 设为接入天津联通的网卡，例如 `en0`。留空跟随系统路由。它独立于选择 IPv6 地址的 `interface`。
+
+本机浏览器打开 `http://127.0.0.1:31090/diagnostics` 可查看当前播放、最近 16 次请求、起播失败原因和节目缺失日期。端口换成自己的 `port4`。诊断页仅允许本机 IPv4 回环访问，每 5 秒刷新。Mac 使用 `main`，K2P B1 等资源有限的设备使用 `k2p_test`。
 
 > **回看修复**　v1.0.0 至 v1.2.2 在会话失效后可能出现直播正常、回看消失。请升级到 v1.2.3 或更新版本，保留原配置，重启网关后刷新播放列表。
 
@@ -208,6 +210,8 @@ git submodule status
 | `src/config/config.c`       | 生成配置、读取配置、校验字段和准备运行目录       |
 | `src/epg/guide.c`           | 下载节目排期，生成和提供压缩或原始 XMLTV     |
 | `src/epg/parser.h`          | 节目单解析辅助代码                   |
+| `src/gateway/diagnostics.c` | 统计起播结果，生成本机诊断页及 Mac 发送质量数据 |
+| `src/gateway/diagnostics.h` | 播放事件分类和计时接口 |
 | `src/gateway/server.c`      | 双栈监听、请求分发、并发控制和状态接口         |
 | `src/logo/logo.c`           | 台标直连地址生成、内存缓存和图片响应          |
 | `src/platform/platform.h`   | 天津联通业务数据结构与平台接口             |
