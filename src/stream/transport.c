@@ -1,12 +1,12 @@
+#include "gateway/diagnostics.h"
 #include "gw.h"
 // Only the operator's feed and local catalogue supply upstream destinations.
 typedef struct {
   FILE *fp;
   long long left;
   bool chunks, local;
-#ifdef __APPLE__
-  int retry_timeout;
-#endif
+  int viewer_plus_one;
+  int64_t deadline;
   size_t chunk_left;
 } Source;
 static int dial(const char *host, const char *port) {
@@ -45,6 +45,36 @@ static int dial(const char *host, const char *port) {
   freeaddrinfo(list);
   return fd;
 }
+// The media worker withholds the HTTP header until it has stream data.
+// Cancel the local upstream promptly when a channel change closes the viewer.
+enum { VIEWER_GONE = -1, START_TIMEOUT = -2 };
+static int wait_media(int media, int viewer, int64_t deadline) {
+  struct pollfd fds[2] = {{media, POLLIN, 0}, {viewer, POLLIN, 0}};
+  while (!stopping) {
+    int64_t left = deadline - elapsed_ms();
+    if (left <= 0)
+      return START_TIMEOUT;
+    int rc = poll(fds, 2, (int)left);
+    if (!rc)
+      return START_TIMEOUT;
+    if (rc < 0) {
+      if (errno == EINTR)
+        continue;
+      return 502;
+    }
+    if (fds[1].revents) {
+      char c;
+      if (recv(viewer, &c, 1, MSG_PEEK | MSG_DONTWAIT) <= 0)
+        return VIEWER_GONE;
+      // Ignore pipelined bytes on a connection that will close after this GET.
+      fds[1].events = 0;
+    }
+    if (fds[0].revents)
+      return 0;
+  }
+  return VIEWER_GONE;
+}
+
 static int open_source(const char *input, Source *s) {
   char url[4096], line[8192], loc[4096];
   if (fmt(url, sizeof url, "%s", input) < 0)
@@ -105,10 +135,6 @@ static int open_source(const char *input, Source *s) {
     }
 #endif
     struct timeval tv = {cfg.timeout, 0};
-#ifdef __APPLE__
-    if (s->retry_timeout)
-      tv.tv_sec = s->retry_timeout;
-#endif
     setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
     setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof tv);
     int n = fmt(line, sizeof line,
@@ -118,6 +144,13 @@ static int open_source(const char *input, Source *s) {
     if (n < 0 || write_all(fd, line, n)) {
       close(fd);
       return 502;
+    }
+    if (s->local && s->viewer_plus_one) {
+      int result = wait_media(fd, s->viewer_plus_one - 1, s->deadline);
+      if (result) {
+        close(fd);
+        return result;
+      }
     }
     FILE *fp = fdopen(fd, "rb");
     if (!fp) {
@@ -214,8 +247,8 @@ static ssize_t source_read(Source *s, void *buf, size_t cap) {
     s->chunk_left -= n;
     if (!s->chunk_left) {
       char terminator[2];
-      if (ferror(s->fp) || feof(s->fp) ||
-          fread(terminator, 1, 2, s->fp) != 2 || memcmp(terminator, "\r\n", 2))
+      if (ferror(s->fp) || feof(s->fp) || fread(terminator, 1, 2, s->fp) != 2 ||
+          memcmp(terminator, "\r\n", 2))
         return -1;
     }
   } else if (s->left >= 0)
@@ -254,7 +287,8 @@ int fetch(const char *url, void *out, size_t cap, size_t *len) {
   return result;
 }
 #ifdef __linux__
-// Return false to continue with source_read. Never lose bytes already in the pipe.
+// Return false to continue with source_read. Never lose bytes already in the
+// pipe.
 static bool relay_local_splice(int out, int src) {
   int p[2];
   if (pipe2(p, O_CLOEXEC))
@@ -280,7 +314,8 @@ static bool relay_local_splice(int out, int src) {
                     errno == EPERM)) {
         char buf[4096];
         while (pending > 0) {
-          size_t len = (size_t)pending < sizeof buf ? (size_t)pending : sizeof buf;
+          size_t len =
+              (size_t)pending < sizeof buf ? (size_t)pending : sizeof buf;
           n = read(p[0], buf, len);
           if (n < 0 && errno == EINTR)
             continue;
@@ -301,30 +336,47 @@ done:
 #endif
 
 int relay(int fd, const char *url) {
-  Source s = {0};
-#ifdef __APPLE__
   bool multicast = !strncmp(url, "rtp://", 6);
-  struct timespec start, end;
-  bool timed = multicast && !clock_gettime(CLOCK_MONOTONIC, &start);
+  Source s = {0};
+  int64_t start = elapsed_ms();
+  int64_t end = start + cfg.timeout * 1000;
+#ifdef GW_ROUTER
+  const int grace = 2500;
+#else
+  const int grace = 1500;
 #endif
+  // Leave enough budget for one complete worker timeout on the second try.
+  bool early = multicast && cfg.timeout * 1000 >= grace + 5500;
+  s.viewer_plus_one = fd + 1;
+  s.deadline = early ? start + grace : end;
   int code = open_source(url, &s);
-#ifdef __APPLE__
-  // A cold multicast join sometimes receives no data for the entire
-  // 5-second worker timeout (patch 0002). Retry the same source once,
-  // before sending anything to the viewer. Do not retry immediate 503s.
-  if (timed && s.local && code == 503 && !stopping &&
-      !clock_gettime(CLOCK_MONOTONIC, &end)) {
-    long ms = (end.tv_sec - start.tv_sec) * 1000 +
-              (end.tv_nsec - start.tv_nsec) / 1000000;
-    int remaining = cfg.timeout - (int)((ms + 999) / 1000);
+  bool retried = false;
+  int64_t attempt = start;
+  if (early && code == START_TIMEOUT && !stopping) {
+    // Allow the last subscriber to leave before reopening. Never join in
+    // parallel, retry an immediate refusal, or replace a playing source.
     struct pollfd viewer = {fd, POLLIN, 0};
-    if (ms >= 4900 && remaining > 5 && poll(&viewer, 1, 0) == 0) {
-      note("multicast startup timed out; retrying once");
-      s = (Source){.retry_timeout = remaining};
+    if (poll(&viewer, 1, 80) == 0 && end - elapsed_ms() > 5000) {
+      retried = true;
+      play_event(PLAY_RETRY);
+      attempt = elapsed_ms();
+      s.deadline = end;
       code = open_source(url, &s);
+    } else if (viewer.revents) {
+      code = VIEWER_GONE;
     }
   }
-#endif
+  if (code == VIEWER_GONE) {
+    play_event(PLAY_CANCELLED);
+    return -1;
+  }
+  if (code == START_TIMEOUT ||
+      (multicast && code == 503 && elapsed_ms() - attempt >= 4900)) {
+    play_event(multicast ? PLAY_NO_DATA : PLAY_MEDIA_ERROR);
+    code = 503;
+  } else if (code != 200) {
+    play_event(PLAY_MEDIA_ERROR);
+  }
   if (code != 200) {
     error_response(fd, code == 503 ? 503 : 502);
     return -1;
@@ -348,6 +400,7 @@ int relay(int fd, const char *url) {
     n += part;
   }
   if (n < 188 || (unsigned char)buf[prefix] != 0x47) {
+    play_event(PLAY_INVALID_TS);
     fclose(s.fp);
     error_response(fd, 502);
     return -1;
@@ -355,6 +408,7 @@ int relay(int fd, const char *url) {
   // Send the headers and first verified TS packet together, even on a WAN.
   memcpy(buf, head, prefix);
   if (!write_all(fd, buf, prefix + n)) {
+    play_first(retried);
 #ifdef __linux__
     if (s.local && !s.chunks && s.left < 0 &&
         relay_local_splice(fd, fileno(s.fp))) {
@@ -362,9 +416,18 @@ int relay(int fd, const char *url) {
       return 0;
     }
 #endif
-    while (!stopping && (n = source_read(&s, buf, sizeof buf - prefix)) > 0)
+    while (!stopping && (n = source_read(&s, buf, sizeof buf - prefix)) > 0) {
+#ifdef __APPLE__
+      int64_t before = elapsed_ms();
+#endif
       if (write_all(fd, buf, (size_t)n))
         break;
+#ifdef __APPLE__
+      play_write((size_t)n, before);
+#endif
+    }
+  } else {
+    play_event(PLAY_CANCELLED);
   }
   fclose(s.fp);
   return 0;

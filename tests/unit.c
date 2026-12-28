@@ -3,10 +3,9 @@
 #include "platform/platform.h"
 #undef NDEBUG
 #include <assert.h>
-#ifdef __APPLE__
 static void *cold_worker(void *arg) {
   int listener = *(int *)arg;
-  for (int i = 0; i < 3; i++) {
+  for (int i = 0; i < 4; i++) {
     struct pollfd p = {listener, POLLIN, 0};
     assert(poll(&p, 1, 3000) == 1);
     int fd = accept(listener, NULL, NULL);
@@ -14,8 +13,13 @@ static void *cold_worker(void *arg) {
     char request[512] = {0};
     assert(read(fd, request, sizeof request - 1) > 0);
     assert(strstr(request, "GET /rtp/"));
-    if (i == 1)
-      sleep(5);
+    if (i == 1 || i == 3) {
+      struct pollfd upstream = {fd, POLLIN, 0};
+      assert(poll(&upstream, 1, i == 1 ? 3500 : 600) == 1);
+      assert(read(fd, request, 1) == 0);
+      close(fd);
+      continue;
+    }
     if (i < 2) {
       const char reply[] = "HTTP/1.1 503 Busy\r\n\r\n";
       assert(!write_all(fd, reply, sizeof reply - 1));
@@ -43,7 +47,7 @@ static void cold_join(void) {
   for (int i = 0; i < 2; i++) {
     int pair[2];
     assert(!socketpair(AF_UNIX, SOCK_STREAM, 0, pair));
-    int rc = relay(pair[0], "rtp://239.0.0.1:1234");
+    int rc = relay(pair[0], "rtp://fixture.invalid:1234");
     close(pair[0]);
     char data[2048] = {0};
     ssize_t n = recv(pair[1], data, sizeof data - 1, MSG_WAITALL);
@@ -57,17 +61,19 @@ static void cold_join(void) {
     }
     close(pair[1]);
   }
+  int gone[2];
+  assert(!socketpair(AF_UNIX, SOCK_STREAM, 0, gone));
+  close(gone[1]);
+  assert(relay(gone[0], "rtp://fixture.invalid:1234") < 0);
+  close(gone[0]);
   pthread_join(worker, NULL);
   close(listener);
   unlink(cfg.socket);
   rmdir(dir);
   puts("PASS: immediate rejection and bounded cold multicast recovery");
 }
-#endif
 int main(void) {
-#ifdef __APPLE__
   cold_join();
-#endif
   char from[32], to[32];
   assert(archive_probe_window(1709222400, from, sizeof from, to, sizeof to));
   assert(!strcmp(from, "2024-02-29+20:00:00") && !strcmp(to, "2024-02-29+23:00:00"));

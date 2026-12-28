@@ -81,6 +81,16 @@ class Fixture(http.server.BaseHTTPRequestHandler):
                 f'tvg-logo="{base}/logo" catchup="append" group-title="Demo",Sample\n'
                 f"{base}/media?ch=7&marker=private-demo-text\n"
             ).encode()
+        elif path.startswith("/day/"):
+            day = path.split("/")[-1]
+            self.server.day_calls += 1
+            body = json.dumps({"programs": [{
+                "starttime": day + " 00:00:00",
+                "endtime": day + " 23:59:59",
+                "text": "Calibrated",
+            }]}).encode()
+            if self.server.day_calls == 1 or self.server.day_error:
+                body = body[:-4]  # truncated response must not replace an intact day
         elif path == "/xml":
             body = gzip.compress(
                 # Split the channel opener across the 32767-byte input blocks.
@@ -443,6 +453,10 @@ def main():
                         clients.append((c, r))
                     assert health()["active"] == n
                 get("127.0.0.1", v4, "/tv?ch=7", expect=503)
+                page = get("127.0.0.1", v4, "/diagnostics").decode()
+                assert "总路数已满 <b>1</b>" in page and "正在播放" in page
+                assert "token=" not in page and "TEST-USER" not in page
+                get("::1", v6, "/diagnostics", expect=403)
                 print("PASS: 1, 8, 32, 64, 80 held streams, 81st rejected")
             finally:
                 for c, r in clients:
@@ -636,6 +650,28 @@ def main():
             )
             assert srv.params["e"] == ["20260101121500"]
             print("PASS: standalone catalogue, XMLTV and fallback playback")
+        days = root / "daily"
+        days.mkdir()
+        srv.day_calls, srv.day_error = 0, False
+        refresh = configure(
+            exe, days,
+            dict(port4=v4, port6=v6, channels=demo / "channels.tsv",
+                 epg_days_back=2, epg_days_ahead=0),
+            dict(playlist=demo / "input.m3u", xmltv=base + "/day/{date}"),
+        )
+        with running(exe, days):
+            wait_for(lambda: health()["epg_progs"] == 3)
+            assert health()["epg_retries"] == 1 and srv.day_calls == 4
+            before = get("127.0.0.1", v4, "/epgiptv.xml")
+            assert before.count(b"Calibrated") == 3
+            srv.day_error = True
+            refresh("refresh")
+            wait_for(lambda: health()["epg_fallback"] >= 2)
+            result = health()
+            assert result["epg_reused"] == 3 and result["epg_missing"] == 0
+            assert result["epg_requests"] == 2 * result["epg_fallback"]
+            assert get("127.0.0.1", v4, "/epgiptv.xml") == before
+            print("PASS: incremental guide retries and preserves an intact day")
         # Force the desktop gzip cache to switch to streaming mid-response.
         large = root / "large"
         large.mkdir()

@@ -29,7 +29,7 @@ static const char *json_skip_string(const char *p, const char *end) {
 }
 
 /* decode one JSON string into UTF-8, truncating on whole characters */
-static const char *json_decode(const char *p, const char *end, char *out,
+static inline const char *json_decode(const char *p, const char *end, char *out,
                                size_t outsz) {
   if (p >= end || *p != '"')
     return NULL;
@@ -141,7 +141,7 @@ static const char *json_decode(const char *p, const char *end, char *out,
 }
 
 /* value pointer for "key": inside [a,b), only at object level */
-static const char *json_value(const char *a, const char *b, const char *key) {
+static inline const char *json_value(const char *a, const char *b, const char *key) {
   size_t kl = strlen(key);
   const char *p = a;
   while (p + kl + 4 < b) {

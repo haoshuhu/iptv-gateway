@@ -1,5 +1,6 @@
 #include "archive/auth.h"
 #include "archive/catchup.h"
+#include "gateway/diagnostics.h"
 #include "gw.h"
 typedef struct {
   int fd;
@@ -69,6 +70,23 @@ static void health(int fd, bool http) {
   else
     write_all(fd, b, n);
 }
+static bool local_host(const char *headers) {
+  const char *host = strcasestr(headers, "\r\nHost:");
+  if (!host)
+    return false;
+  host += 7;
+  while (*host == ' ' || *host == '\t')
+    host++;
+  if (strncmp(host, "127.0.0.1", 9) && strncasecmp(host, "localhost", 9))
+    return false;
+  host += 9;
+  if (*host == ':') {
+    host++;
+    host += strspn(host, "0123456789");
+  }
+  return !strncmp(host, "\r\n", 2);
+}
+
 static void handle(int fd, bool v6, uint32_t peer) {
   char buf[8192];
   size_t used = 0;
@@ -96,6 +114,13 @@ static void handle(int fd, bool v6, uint32_t peer) {
     *q++ = 0;
   else
     q = "";
+  if (!strcmp(path, "/diagnostics")) {
+    if (!v6 && peer == INADDR_LOOPBACK && local_host(space + 1))
+      dashboard(fd);
+    else
+      error_response(fd, 403);
+    return;
+  }
   bool only6 = !strcmp(path, "/tv6") || !strcmp(path, "/playlist-v6.m3u");
   if (!allowed(q, v6, peer) || (!v6 && only6 && !allowed(q, true, peer))) {
     error_response(fd, (needs_token(v6) || only6) ? 401 : 403);
@@ -137,9 +162,13 @@ static void handle(int fd, bool v6, uint32_t peer) {
     // Reserve capacity before requesting a fresh replay URL from the platform.
     bool uhd = strcasestr(ch->name, "4K") || strcasestr(ch->name, "8K") ||
                strcasestr(ch->name, "UHD");
+    char begin[32];
+    bool replay = !ch->live || query(q, "b", begin, sizeof begin);
+    play_start(no, v6, replay);
     pthread_mutex_lock(&mu);
-    bool full = state.active >= cfg.clients ||
-                (uhd && cfg.uhd_clients && state.active_uhd >= cfg.uhd_clients);
+    bool uhd_full =
+        uhd && cfg.uhd_clients && state.active_uhd >= cfg.uhd_clients;
+    bool full = state.active >= cfg.clients || uhd_full;
     if (!full) {
       state.active++;
       if (uhd)
@@ -147,6 +176,8 @@ static void handle(int fd, bool v6, uint32_t peer) {
     }
     pthread_mutex_unlock(&mu);
     if (full) {
+      play_event(uhd_full ? PLAY_UHD_FULL : PLAY_CLIENT_FULL);
+      play_end();
       catalog_release(list);
       error_response(fd, 503);
       return;
@@ -155,8 +186,13 @@ static void handle(int fd, bool v6, uint32_t peer) {
     catalog_release(list);
     if (code == 200)
       relay(fd, url);
-    else
+    else {
+      play_event(code == 400     ? PLAY_BAD_REQUEST
+                 : !auth_ready() ? PLAY_AUTH_WAIT
+                                 : PLAY_REPLAY_ERROR);
       error_response(fd, code);
+    }
+    play_end();
     pthread_mutex_lock(&mu);
     state.active--;
     if (uhd)
@@ -376,6 +412,7 @@ int serve(void) {
           connections++;
         pthread_mutex_unlock(&mu);
         if (busy) {
+          play_event(PLAY_HTTP_FULL);
           error_response(fd, 503);
           close(fd);
           continue;
