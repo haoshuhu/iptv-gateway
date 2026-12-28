@@ -52,6 +52,12 @@ void *scheduler(void *arg) {
       continue;
     }
     time_t now = time(NULL);
+#ifdef __APPLE__
+    if (guide && first && due > now && handled == requested) {
+      first = false;
+      guide_warm();
+    }
+#endif
     if (due <= now || handled != requested) {
       first = false;
       handled = requested;
@@ -63,6 +69,10 @@ void *scheduler(void *arg) {
       pthread_mutex_unlock(&mu);
       if (guide) {
         int rc = guide_build();
+#ifdef __APPLE__
+        if (!rc)
+          guide_warm();
+#endif
         pthread_mutex_lock(&mu);
         state.epg_busy = 0;
         state.epg_fail = rc ? state.epg_fail + 1 : 0;

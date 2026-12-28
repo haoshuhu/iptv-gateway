@@ -32,11 +32,8 @@ static void health(int fd, bool http) {
   logo_stats(&h);
   {
     Catalog *list = catalog_acquire();
-    int n = 0;
-    for (int i = 0; list && i < list->n; i++)
-      if (list->row[i].archive || archive_available(&list->row[i]))
-        n++;
-    h.catchup = n;
+    bool flags[MAX_ROWS];
+    h.catchup = archive_flags(list, flags);
     catalog_release(list);
   }
   char b[1200], host[320];
@@ -106,9 +103,9 @@ static void handle(int fd, bool v6, uint32_t peer) {
            !strcmp(path, "/playlist-v6.m3u"))
     playlist_get(fd, v6 || only6);
   else if (!strcmp(path, "/epgiptv.gz") || !strcmp(path, "/epgiptv.xml.gz"))
-    guide_get(fd, true, v6);
+    guide_get(fd, true, v6, space + 1);
   else if (!strcmp(path, "/epgiptv.xml"))
-    guide_get(fd, false, v6);
+    guide_get(fd, false, v6, NULL);
   else if (!strncmp(path, "/logo/", 6)) {
     char *no = path + 6;
     char *dot = strrchr(no, '.');
@@ -117,7 +114,7 @@ static void handle(int fd, bool v6, uint32_t peer) {
     if (!key_ok(no) || strlen(no) >= 16)
       error_response(fd, 404);
     else
-      logo_get(fd, no);
+      logo_get(fd, no, space + 1);
   } else if (!strcmp(path, "/tv") || !strcmp(path, "/tv6")) {
     char no[16], url[URL_CAP + 100];
     if (!query(q, "ch", no, sizeof no)) {

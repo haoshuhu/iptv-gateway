@@ -65,7 +65,7 @@
 #define OPTIONS(X) \
   X(host4, 64) X(lan,64) X(host6,64) X(interface,64) X(suffix6,64) \
   X(public_base4,320) X(public_base6,320) X(runtime,PATH_CAP) \
-  X(logo_mode,16) X(channel_numbers,1024)
+  X(logo_mode,16) X(channel_numbers,1024) X(iptv_interface,16)
 #define AUTH(X) X(user_id,128) X(stbid,128) X(stbtype,128) X(stb_ua,512) \
   X(mac,32) X(lan_ip,64) X(stb_ip,64) X(easip,32) X(networkid,32) \
   X(serterminalno,32) X(des_key,16)
@@ -128,6 +128,7 @@ int write_all(int fd, const void *data, size_t n);
 int response(int fd, int status, const char *mime, const void *body,
              size_t len);
 void error_response(int fd, int code);
+int bind_iptv_interface(int fd);
 int socket_local(const char *path, bool server);
 int fetch(const char *url, void *out, size_t cap, size_t *len);
 int relay(int fd, const char *url);
@@ -145,13 +146,19 @@ int fetch_bytes(const char *url, unsigned char **out, size_t cap, size_t *len);
 int save_feed(const char *url, const char *path);
 bool builtin_mode(void);
 void logo_stats(Health *h);
-void logo_get(int fd, const char *no);
+bool matches_etag(const char *headers, const char *etag);
+void cached_response(int fd, const char *etag, const char *mime,
+                     const void *body, size_t size);
+void logo_get(int fd, const char *no, const char *headers);
 void playlist_get(int fd, bool v6);
 int stream_url(const Channel *ch, const char *q, char *url, size_t len,
                time_t now);
 int guide_build(void);
 int guide_restore(void);
-void guide_get(int fd, bool gzip, bool v6);
+#ifdef __APPLE__
+void guide_warm(void);
+#endif
+void guide_get(int fd, bool gzip, bool v6, const char *headers);
 time_t next_epg(time_t now);
 int source_delay(int status);
 void *scheduler(void *arg);

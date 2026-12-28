@@ -4,6 +4,9 @@ typedef struct {
   FILE *fp;
   long long left;
   bool chunks, local;
+#ifdef __APPLE__
+  int retry_timeout;
+#endif
   size_t chunk_left;
 } Source;
 static int dial(const char *host, const char *port) {
@@ -16,6 +19,11 @@ static int dial(const char *host, const char *port) {
     if (fd < 0)
       continue;
     fcntl(fd, F_SETFD, FD_CLOEXEC);
+    if (a->ai_family == AF_INET && bind_iptv_interface(fd)) {
+      close(fd);
+      fd = -1;
+      continue;
+    }
     int fl = fcntl(fd, F_GETFL);
     fcntl(fd, F_SETFL, fl | O_NONBLOCK);
     int rc = connect(fd, a->ai_addr, a->ai_addrlen);
@@ -97,6 +105,10 @@ static int open_source(const char *input, Source *s) {
     }
 #endif
     struct timeval tv = {cfg.timeout, 0};
+#ifdef __APPLE__
+    if (s->retry_timeout)
+      tv.tv_sec = s->retry_timeout;
+#endif
     setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
     setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof tv);
     int n = fmt(line, sizeof line,
@@ -112,8 +124,8 @@ static int open_source(const char *input, Source *s) {
       close(fd);
       return 502;
     }
-#ifdef __linux__
-    // No stdio read-ahead: splice must start immediately after the first TS packet.
+#if defined(__linux__) || defined(__APPLE__)
+    // Both splice and Darwin read() must see the first byte after the header.
     if (s->local && setvbuf(fp, NULL, _IONBF, 0))
       s->local = false;
 #endif
@@ -163,6 +175,17 @@ static int open_source(const char *input, Source *s) {
   return 502;
 }
 static ssize_t source_read(Source *s, void *buf, size_t cap) {
+#ifdef __APPLE__
+  // Do not hold a short media burst until the next batch fills fread().
+  // Framed HTTP responses continue through the normal decoder below.
+  if (s->local && !s->chunks && s->left < 0) {
+    ssize_t n;
+    do {
+      n = read(fileno(s->fp), buf, cap);
+    } while (n < 0 && errno == EINTR && !stopping);
+    return n;
+  }
+#endif
   if (ferror(s->fp))
     return -1;
   if (feof(s->fp))
@@ -279,28 +302,59 @@ done:
 
 int relay(int fd, const char *url) {
   Source s = {0};
+#ifdef __APPLE__
+  bool multicast = !strncmp(url, "rtp://", 6);
+  struct timespec start, end;
+  bool timed = multicast && !clock_gettime(CLOCK_MONOTONIC, &start);
+#endif
   int code = open_source(url, &s);
+#ifdef __APPLE__
+  // A cold multicast join sometimes receives no data for the entire
+  // 5-second worker timeout (patch 0002). Retry the same source once,
+  // before sending anything to the viewer. Do not retry immediate 503s.
+  if (timed && s.local && code == 503 && !stopping &&
+      !clock_gettime(CLOCK_MONOTONIC, &end)) {
+    long ms = (end.tv_sec - start.tv_sec) * 1000 +
+              (end.tv_nsec - start.tv_nsec) / 1000000;
+    int remaining = cfg.timeout - (int)((ms + 999) / 1000);
+    struct pollfd viewer = {fd, POLLIN, 0};
+    if (ms >= 4900 && remaining > 5 && poll(&viewer, 1, 0) == 0) {
+      note("multicast startup timed out; retrying once");
+      s = (Source){.retry_timeout = remaining};
+      code = open_source(url, &s);
+    }
+  }
+#endif
   if (code != 200) {
     error_response(fd, code == 503 ? 503 : 502);
     return -1;
   }
-  char buf[188 * 64];
+  static const char head[] =
+      "HTTP/1.1 200 OK\r\nContent-Type: video/mp2t\r\nCache-Control: "
+      "no-store\r\nConnection: close\r\n\r\n";
+  const size_t prefix = sizeof head - 1;
+#ifdef __APPLE__
+  char buf[sizeof head - 1 + 65536];
+  size_t initial = s.local && !s.chunks && s.left < 0 ? 65536 : 188;
+#else
+  char buf[sizeof head - 1 + 188 * 64];
+  size_t initial = 188;
+#endif
   ssize_t n = 0;
   while (n < 188) {
-    ssize_t part = source_read(&s, buf + n, 188 - n);
+    ssize_t part = source_read(&s, buf + prefix + n, initial - n);
     if (part <= 0)
       break;
     n += part;
   }
-  if (n != 188 || (unsigned char)buf[0] != 0x47) {
+  if (n < 188 || (unsigned char)buf[prefix] != 0x47) {
     fclose(s.fp);
     error_response(fd, 502);
     return -1;
   }
-  const char *head =
-      "HTTP/1.1 200 OK\r\nContent-Type: video/mp2t\r\nCache-Control: "
-      "no-store\r\nConnection: close\r\n\r\n";
-  if (!write_all(fd, head, strlen(head)) && !write_all(fd, buf, (size_t)n)) {
+  // Send the headers and first verified TS packet together, even on a WAN.
+  memcpy(buf, head, prefix);
+  if (!write_all(fd, buf, prefix + n)) {
 #ifdef __linux__
     if (s.local && !s.chunks && s.left < 0 &&
         relay_local_splice(fd, fileno(s.fp))) {
@@ -308,7 +362,7 @@ int relay(int fd, const char *url) {
       return 0;
     }
 #endif
-    while (!stopping && (n = source_read(&s, buf, sizeof buf)) > 0)
+    while (!stopping && (n = source_read(&s, buf, sizeof buf - prefix)) > 0)
       if (write_all(fd, buf, (size_t)n))
         break;
   }

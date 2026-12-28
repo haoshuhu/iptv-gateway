@@ -83,16 +83,21 @@ class Fixture(http.server.BaseHTTPRequestHandler):
             ).encode()
         elif path == "/xml":
             body = gzip.compress(
-                b'<tv>\n<channel id="001"><display-name>Sample</display-name><icon src="old"/></channel>\n'
+                # Split the channel opener across the 32767-byte input blocks.
+                b"<tv>" + b" " * 32760 +
+                b'<channel id="001"><display-name>Sample</display-name><icon src="old"/></channel>\n'
                 b'<programme channel="001" start="20260101010000 +0000" stop="20260101020000 +0000"><title>Demo</title></programme>\n</tv>\n'
             )
             if getattr(self.server, "updated", False):
                 body = gzip.compress(gzip.decompress(body).replace(b"Demo", b"Updated"))
             if self.server.partial:
                 body = b"<tv></tv>"
+            if getattr(self.server, "bad_crc", False):
+                # The first member already contains </tv>. The next fails CRC.
+                body += gzip.compress(b"\n")[:-8] + b"\xff" * 8
         elif path == "/logo":
             self.server.logo_requests += 1
-            body = b"\x89PNG\r\n\x1a\nTEST"
+            body = b"\x89PNG\r\n\x1a\n".ljust(159348, b"\x00")
         elif path == "/media":
             self.server.params = parse_qs(urlsplit(self.path).query)
             self.send_response(200)
@@ -376,6 +381,35 @@ def main():
             assert guides[0] == get("127.0.0.1", v4, "/epgiptv.xml")
             print("PASS: concurrent gzip responses isolate IPv4 and IPv6")
 
+            def conditional(via6, tag=None, authorized=True, resource="/epgiptv.gz"):
+                c = http.client.HTTPConnection("::1" if via6 else "127.0.0.1",
+                                               v6 if via6 else v4, timeout=5)
+                path = resource + ("?token=" + token if via6 and authorized else "")
+                headers = {"If-None-Match": tag} if tag else {}
+                try:
+                    c.request("GET", path, headers=headers)
+                    reply = c.getresponse()
+                    return reply.status, reply.getheader("ETag"), reply.read()
+                finally:
+                    c.close()
+
+            status, tag, body = conditional(False)
+            assert status == 200 and tag and gzip.decompress(body) == guides[0]
+            assert conditional(False, tag) == (304, tag, b"")
+            assert conditional(False, '"other", ' + tag[2:]) == (304, tag, b"")
+            status, tag6, body = conditional(True, tag)
+            assert status == 200 and tag6 != tag and gzip.decompress(body) == guides[1]
+            assert conditional(True, tag6) == (304, tag6, b"")
+            assert conditional(True, tag6, authorized=False)[0] == 401
+
+            icon = "/logo/7"
+            status, logo_tag, image = conditional(False, resource=icon)
+            assert status == 200 and logo_tag and len(image) == 159348
+            assert conditional(False, logo_tag, resource=icon) == (304, logo_tag, b"")
+            assert conditional(True, logo_tag, False, icon)[0] == 401
+            assert conditional(True, logo_tag, True, icon) == (304, logo_tag, b"")
+            assert conditional(False, '"other"', resource=icon) == (200, logo_tag, image)
+
             subprocess.run(
                 [
                     sys.executable,
@@ -430,8 +464,14 @@ def main():
             assert srv.n == n
             srv.code = 200
             assert b"<title>Demo</title>" in guide(False)
-            srv.updated = True
+            srv.bad_crc = True
             srv.partial = False
+            failures = health()["epg_fail"]
+            cmd("refresh")
+            wait_for(lambda: health()["epg_fail"] > failures)
+            assert guide_version() == first_version and guide(False) == guides[0]
+            srv.updated = True
+            srv.bad_crc = False
             wait_for(lambda: not health()["source_error"] and not health()["epg_fail"])
             assert json.loads(cmd("status").stdout)["ok"]
             for via6 in (False, True):
@@ -439,6 +479,8 @@ def main():
             updated_version = guide_version()
             assert updated_version != first_version
             assert guide_version() == updated_version
+            status, new_tag, body = conditional(False, tag)
+            assert status == 200 and new_tag != tag and b"<title>Updated</title>" in gzip.decompress(body)
             srv.updated = False
             print("PASS: failed refresh keeps last catalog and guide, retries recover")
             sock = root / "run/media.sock"
@@ -460,6 +502,12 @@ def main():
         srv.code = 200
         private = root / "defaults.conf"
         default = private.read_text()
+        private.write_text(re.sub(r"(?m)^logo_max_bytes=\d+$", "logo_max_bytes=65536", default))
+        with running(exe, root):
+            wait_for(lambda: health()["ok"])
+            assert len(get("127.0.0.1", v4, "/logo/7")) == 159348
+            assert health()["image_bytes"] == 0
+            print("PASS: an image larger than the cache budget is served without eviction")
         for bad in [
             "https://x.invalid/path",
             "https://x.invalid:65536",
@@ -603,7 +651,8 @@ def main():
         )
         with running(exe, large):
             wait_for(lambda: health()["ok"])
-            body = get("127.0.0.1", v4, "/epgiptv.gz")
+            status, large_tag, body = conditional(False, tag)
+            assert status == 200 and large_tag is None
             assert len(body) > 2 * 1024 * 1024 and gzip.decompress(body) == doc
             print("PASS: oversized gzip streams without dropping bytes")
 

@@ -1,4 +1,7 @@
 #include "gw.h"
+#ifdef __APPLE__
+#include <net/if.h>
+#endif
 Settings cfg;
 Health state;
 Catalog *catalog;
@@ -72,6 +75,20 @@ void error_response(int fd, int status) {
   int l = fmt(m, sizeof m, "request failed (%d)\n", status);
   response(fd, status, "text/plain", m, l);
 }
+// Only operator IPv4 connections opt in. Never bind a viewer or a UNIX socket.
+int bind_iptv_interface(int fd) {
+#ifdef __APPLE__
+  if (*cfg.iptv_interface) {
+    unsigned idx = if_nametoindex(cfg.iptv_interface);
+    if (!idx)
+      return -1;
+    return setsockopt(fd, IPPROTO_IP, IP_BOUND_IF, &idx, sizeof idx);
+  }
+#else
+  (void)fd;
+#endif
+  return 0;
+}
 int socket_local(const char *path, bool server) {
   struct sockaddr_un a = {.sun_family = AF_UNIX};
   if (fmt(a.sun_path, sizeof a.sun_path, "%s", path) < 0)
@@ -90,4 +107,55 @@ int socket_local(const char *path, bool server) {
     return fd;
   close(fd);
   return -1;
+}
+
+// GET uses weak comparison. Only inspect complete header lines, never the URL.
+bool matches_etag(const char *headers, const char *etag) {
+  const char *line = strstr(headers, "\r\n");
+  while (line && line[2] != '\r') {
+    line += 2;
+    const char *end = strstr(line, "\r\n");
+    if (!end)
+      break;
+    if (!strncasecmp(line, "If-None-Match:", 14)) {
+      const char *p = line + 14;
+      while (p < end) {
+        p += strspn(p, " \t,");
+        if (p >= end)
+          break;
+        if (*p == '*')
+          return true;
+        if (!strncmp(p, "W/", 2))
+          p += 2;
+        if (*p != '"')
+          break;
+        const char *close = strchr(p + 1, '"');
+        if (!close || close >= end)
+          break;
+        if ((size_t)(close + 1 - p) == strlen(etag) && !memcmp(p, etag, strlen(etag)))
+          return true;
+        p = close + 1;
+      }
+    }
+    line = end;
+  }
+  return false;
+}
+// NULL body means the authenticated viewer already has this representation.
+void cached_response(int fd, const char *etag, const char *mime,
+                     const void *body, size_t size) {
+  char head[256];
+  int n;
+  if (body)
+    n = fmt(head, sizeof head,
+            "HTTP/1.1 200 OK\r\nContent-Type: %s\r\nContent-Length: %zu\r\n"
+            "ETag: W/%s\r\nCache-Control: private, no-cache\r\n"
+            "Connection: close\r\n\r\n", mime, size, etag);
+  else
+    n = fmt(head, sizeof head,
+            "HTTP/1.1 304 Not Modified\r\nETag: W/%s\r\n"
+            "Cache-Control: private, no-cache\r\nConnection: close\r\n\r\n",
+            etag);
+  if (n > 0 && !write_all(fd, head, n) && body)
+    write_all(fd, body, size);
 }

@@ -38,6 +38,8 @@ void playlist_get(int fd, bool v6) {
           "#EXTM3U url-tvg=\"%s/epgiptv.gz?v=%s%s\" "
           "x-tvg-url=\"%s/epgiptv.gz?v=%s%s\"\n",
           host, version, token, host, version, token);
+  bool flags[MAX_ROWS];
+  archive_flags(list, flags);
   int count = list->n;
   for (int i = 0; i < count; i++) {
     const Channel *r = &list->row[i];
@@ -48,7 +50,7 @@ void playlist_get(int fd, bool v6) {
     char icon[URL_CAP + 512];
     if (logo_address(icon, sizeof icon, host, r, needs_token(v6)) >= 0)
       fprintf(f, " tvg-logo=\"%s\"", icon);
-    if (r->archive || archive_available(r))
+    if (flags[i])
       fprintf(f,
               " catchup=\"append\" catchup-source=\"&b=$"
               "{(b)yyyyMMddHHmmss}&e=$"

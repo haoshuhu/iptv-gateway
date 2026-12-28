@@ -242,6 +242,19 @@ static bool same_file(const char *a, const char *b) {
   return equal;
 }
 #endif
+// XMLTV rendering consults the catalogue only for channel icon links.
+// A routine refresh with the same inputs need not evict either gzip variant.
+static bool same_guide_icons(const Catalog *a, const Catalog *b) {
+  if (!a || a->n != b->n)
+    return false;
+  for (int i = 0; i < a->n; i++) {
+    const Channel *x = &a->row[i], *y = &b->row[i];
+    if (strcmp(x->id, y->id) || strcmp(x->no, y->no) ||
+        !!x->logo != !!y->logo || (x->logo && strcmp(x->logo, y->logo)))
+      return false;
+  }
+  return true;
+}
 int build_catalog(bool cached) {
 #ifdef GW_TEST_FEED
   Catalog *feed = calloc(1, sizeof *feed), *c = NULL;
@@ -312,7 +325,8 @@ int build_catalog(bool cached) {
   pthread_mutex_lock(&mu);
   Catalog *old = catalog;
   catalog = c;
-  state.guide_revision++;
+  if (!same_guide_icons(old, c))
+    state.guide_revision++;
   state.channels = c->n;
   state.catchup = c->catchup;
   state.synced = stamp;

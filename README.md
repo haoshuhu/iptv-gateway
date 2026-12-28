@@ -1,5 +1,7 @@
 # 天津联通 IPTV 网关
 
+> **本地测试版 1.2.6**　运行 `iptv-gateway --version` 核对版本。在 Mac 使用 Clash 虚拟网卡时，可在 `defaults.conf` 把 `iptv_interface` 设为接入天津联通的网卡，例如 `en0`。留空跟随系统路由。它独立于选择 IPv6 地址的 `interface`。
+
 > **回看修复**　v1.0.0 至 v1.2.2 在会话失效后可能出现直播正常、回看消失。请升级到 v1.2.3 或更新版本，保留原配置，重启网关后刷新播放列表。
 
 点开天津卫视，看的是现在的直播。翻到昨天，点同一个台的新闻，电视怎么知道该从哪一秒开始播？[跟着新用户看三分钟电视](docs/IPTV-TECH-SHARE.md)，看看这套软件接手了机顶盒的哪些工作。
@@ -209,7 +211,7 @@ git submodule status
 | `src/gateway/server.c`      | 双栈监听、请求分发、并发控制和状态接口         |
 | `src/logo/logo.c`           | 台标直连地址生成、内存缓存和图片响应          |
 | `src/platform/platform.h`   | 天津联通业务数据结构与平台接口             |
-| `src/platform/stations.inc` | 内置频道映射，包括平台号、显示号、节目单编号和直播数据 |
+| `src/platform/stations.inc` | 内置频道映射，包括平台号、显示号、固定节目单标识和直播数据 |
 | `src/platform/tianjin.c`    | 天津联通平台入口、频道索引解析和显示号覆盖       |
 | `src/playlist/playlist.c`   | M3U 输出、回看标签及直播或回看媒体目标选择     |
 | `src/scheduler/timer.c`     | 频道目录和节目单的后台刷新计划             |
@@ -273,7 +275,7 @@ git submodule status
 | `dist/openwrt-k2pb1-128mib/` | K2P B1，arm_cortex-a9 静态 tar.gz | 128 MiB |
 | `dist/openwrt-mt7620-64mib/` | 小米路由 mini，mipsel_24kc IPK | 64 MiB |
 
-桌面包的 `bin/` 存放相互配套的 `iptv-gateway` 和 `rtp2httpd`，`share/iptv-gateway/LICENSES/` 存放第三方许可。路由器包另带 procd 服务脚本。发布时在 Apple Silicon Mac 准备 Rosetta、Docker 和两个架构的构建镜像，运行 `tools/release.sh`。六个安装包与摘要放入 `dist/v1.2.4/`，在该目录执行 `shasum -a 256 -c SHA256SUMS` 复核。
+桌面包的 `bin/` 存放相互配套的 `iptv-gateway` 和 `rtp2httpd`，`share/iptv-gateway/LICENSES/` 存放第三方许可。路由器包另带 procd 服务脚本。发布时在 Apple Silicon Mac 准备 Rosetta、Docker 和两个架构的构建镜像，运行 `tools/release.sh`。六个安装包与摘要放入 `dist/v<版本号>/`，在该目录执行 `shasum -a 256 -c SHA256SUMS` 复核。
 
 同一系统、同一 CPU 架构及 ABI 兼容的设备可以使用同一套二进制。64、128、256 MiB 是 `init` 生成配置时采用的默认策略。相同目标按不同档位编译，嵌入的配置内容会变，所以主程序的文件摘要可能不同。运行时使用设备上已有的 `defaults.conf`，换包或再次运行 `init` 会保留原配置。内存较大的同目标路由器可以安装 64 MiB 包，按需调整配置。较小设备应选保守设置，实际用量还取决于码率、同时播放路数和系统余量。
 

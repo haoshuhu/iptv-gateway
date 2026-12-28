@@ -4,6 +4,7 @@ typedef struct {
   char *key;
   unsigned char *bytes;
   size_t size;
+  uint32_t crc;
   time_t refresh;
   uint64_t used;
 } Image;
@@ -11,7 +12,20 @@ static Image images[PLATFORM_IMAGES];
 static size_t total;
 static uint64_t tick;
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
-static pthread_mutex_t loader = PTHREAD_MUTEX_INITIALIZER;
+// Download on existing request threads only. Equal keys always serialize.
+static pthread_mutex_t *loader_for(const char *key) {
+#ifdef __APPLE__
+  static pthread_mutex_t lanes[] = {
+      PTHREAD_MUTEX_INITIALIZER, PTHREAD_MUTEX_INITIALIZER,
+      PTHREAD_MUTEX_INITIALIZER, PTHREAD_MUTEX_INITIALIZER};
+  return &lanes[crc32(0, (const Bytef *)key, (uInt)strlen(key)) %
+                (sizeof lanes / sizeof lanes[0])];
+#else
+  (void)key;
+  static pthread_mutex_t loader = PTHREAD_MUTEX_INITIALIZER;
+  return &loader;
+#endif
+}
 
 static const char *image_type(const unsigned char *p, size_t n) {
   if (n >= 8 && !memcmp(p, "\x89PNG\r\n\x1a\n", 8))
@@ -77,7 +91,8 @@ void logo_stats(Health *h) {
 }
 // Cache hits never wait for a slow network read. A single loader coalesces
 // simultaneous misses and bounds temporary image storage on small routers.
-static bool serve_cached(int fd, const char *key, bool allow_stale) {
+static bool serve_cached(int fd, const char *key, bool allow_stale,
+                         const char *headers) {
   pthread_mutex_lock(&lock);
   Image *im = find_image(key);
   if (!im || (!allow_stale && im->refresh <= time(NULL))) {
@@ -86,25 +101,38 @@ static bool serve_cached(int fd, const char *key, bool allow_stale) {
   }
   im->used = ++tick;
   size_t n = im->size;
-  unsigned char *copy = n ? malloc(n) : NULL;
+  char tag[40];
+  fmt(tag, sizeof tag, "\"logo-%zx-%08x\"", n, (unsigned)im->crc);
+  bool unchanged = n && matches_etag(headers, tag);
+  unsigned char *copy = n && !unchanged ? malloc(n) : NULL;
   if (copy)
     memcpy(copy, im->bytes, n);
   pthread_mutex_unlock(&lock);
-  if (copy) {
-    response(fd, 200, image_type(copy, n), copy, n);
+  if (unchanged || copy) {
+    cached_response(fd, tag, copy ? image_type(copy, n) : NULL, copy, n);
     free(copy);
   } else
     error_response(fd, n ? 503 : 502);
   return true;
 }
-static void load_image(const Channel *ch, const char *url) {
+static unsigned char *load_image(const Channel *ch, const char *url,
+                                 size_t *uncached_size) {
   unsigned char *buf = NULL;
   size_t size = 0;
   // The official 984 PNG is 159,348 bytes. Keep a bounded single download.
   int code = fetch_bytes(url, &buf, 160 * 1024, &size);
   bool valid = code == 200 && image_type(buf, size);
+  uint32_t crc = valid ? (uint32_t)crc32(0, buf, (uInt)size) : 0;
   pthread_mutex_lock(&lock);
   Image *im = find_image(ch->logo);
+  // A valid image can exceed a small cache budget. Serve it once, without
+  // evicting unrelated logos or holding the loader lock during socket I/O.
+  if (valid && size > (size_t)cfg.logo_max_bytes) {
+    discard(im);
+    pthread_mutex_unlock(&lock);
+    *uncached_size = size;
+    return buf;
+  }
   if (!valid && im) {
     im->refresh = time(NULL) + cfg.logo_retry;
     goto done;
@@ -135,6 +163,7 @@ static void load_image(const Channel *ch, const char *url) {
       im->bytes = exact;
       buf = NULL;
       im->size = size;
+      im->crc = crc;
       total += size;
     } else
       discard(im);
@@ -142,23 +171,28 @@ static void load_image(const Channel *ch, const char *url) {
 done:
   pthread_mutex_unlock(&lock);
   free(buf);
+  return NULL;
 }
-void logo_get(int fd, const char *no) {
+void logo_get(int fd, const char *no, const char *headers) {
   Catalog *c = catalog_acquire();
   const Channel *ch = lookup(c, no);
   char url[URL_CAP + 128];
   if (strcmp(cfg.logo_mode, "cache") || upstream(url, sizeof url, ch) < 0)
     error_response(fd, 404);
-  else if (!serve_cached(fd, ch->logo, false)) {
-    pthread_mutex_lock(&loader);
+  else if (!serve_cached(fd, ch->logo, false, headers)) {
+    pthread_mutex_t *loader = loader_for(ch->logo);
+    pthread_mutex_lock(loader);
     pthread_mutex_lock(&lock);
     Image *im = find_image(ch->logo);
     bool miss = !im || im->refresh <= time(NULL);
     pthread_mutex_unlock(&lock);
-    if (miss)
-      load_image(ch, url);
-    pthread_mutex_unlock(&loader);
-    if (!serve_cached(fd, ch->logo, true))
+    size_t size = 0;
+    unsigned char *once = miss ? load_image(ch, url, &size) : NULL;
+    pthread_mutex_unlock(loader);
+    if (once) {
+      response(fd, 200, image_type(once, size), once, size);
+      free(once);
+    } else if (!serve_cached(fd, ch->logo, true, headers))
       error_response(fd, 503);
   }
   catalog_release(c);

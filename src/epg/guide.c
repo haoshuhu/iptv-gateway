@@ -181,21 +181,37 @@ static int inspect(const char *path, bool publish) {
   uint32_t crc = (uint32_t)crc32(0L, Z_NULL, 0);
   uint64_t bytes = 0;
   char buf[32768];
-  while (gzgets(f, buf, sizeof buf)) {
-    size_t len = strlen(buf);
-    crc = (uint32_t)crc32(crc, (const unsigned char *)buf, (uInt)len);
-    bytes += len;
+  size_t kept = 0;
+  int got;
+  while ((got = gzread(f, buf + kept, (unsigned)(sizeof buf - kept - 1))) > 0) {
+    crc = (uint32_t)crc32(crc, (const unsigned char *)buf + kept, (uInt)got);
+    bytes += (unsigned)got;
+    size_t n = kept + (size_t)got;
+    buf[n] = 0;
+    kept = 0;
     for (char *s = buf; (s = strchr(s, '<')); s++) {
       if (!strncmp(s, "<channel ", 9))
         c++;
-      if (!strncmp(s, "<programme ", 11))
+      else if (!strncmp(s, "<programme ", 11))
         p++;
-      if (!strncmp(s, "</tv>", 5))
+      else if (!strncmp(s, "</tv>", 5))
         done = true;
+      else if (buf + n - s < 11 &&
+               (!strncmp(s, "<channel ", buf + n - s) ||
+                !strncmp(s, "<programme ", buf + n - s) ||
+                !strncmp(s, "</tv>", buf + n - s))) {
+        // A tag may straddle reads. Count only the new bytes in the CRC.
+        kept = (size_t)(buf + n - s);
+        memmove(buf, s, kept);
+        break;
+      }
     }
   }
-  if (gzclose(f) != Z_OK || !done || c < cfg.min_channels ||
-      p < cfg.min_programmes)
+  // gzclose_r alone does not report a previous CRC or data error.
+  int err;
+  gzerror(f, &err);
+  if (gzclose(f) != Z_OK || got < 0 || err != Z_OK || !done ||
+      c < cfg.min_channels || p < cfg.min_programmes)
     return -1;
   struct stat st;
   if (stat(path, &st) || (publish && rename(path, cfg.guide)))
@@ -243,12 +259,17 @@ static int guide_header(int fd, bool gzip) {
 #define GUIDE_LEVEL 1
 #elif !defined(GW_ROUTER)
 #define GUIDE_LIMIT (2U * 1024 * 1024)
+#ifdef __APPLE__
+#define GUIDE_LEVEL 6
+#else
 #define GUIDE_LEVEL 3
+#endif
 #endif
 #ifdef GUIDE_LIMIT
 typedef struct {
   unsigned refs;
   size_t size;
+  char etag[48];
   unsigned char data[];
 } Body;
 typedef struct {
@@ -263,9 +284,12 @@ static void release_body(Body *body) {
   if (body && !--body->refs)
     free(body);
 }
-static void send_body(int fd, Slot *slot, Body *body) {
-  if (!guide_header(fd, true))
-    write_all(fd, body->data, body->size);
+static void send_body(int fd, Slot *slot, Body *body, const char *headers) {
+  if (fd >= 0) {
+    bool unchanged = matches_etag(headers, body->etag);
+    cached_response(fd, body->etag, "application/gzip",
+                    unchanged ? NULL : body->data, body->size);
+  }
   pthread_mutex_lock(&slot->lock);
   release_body(body);
   pthread_mutex_unlock(&slot->lock);
@@ -297,7 +321,7 @@ static int compress_part(Output *out, const char *s, size_t n, int flush) {
       if (out->slot) {
         pthread_mutex_unlock(&out->slot->lock);
         out->slot = NULL;
-        if (guide_header(out->fd, true))
+        if (out->fd < 0 || guide_header(out->fd, true))
           return -1;
       }
       if (write_all(out->fd, out->body->data, out->capacity))
@@ -342,6 +366,19 @@ static int render_guide(Output *out, gzFile f, const char *host,
       return got == 0 && gzeof(f) && !used ? 0 : -1;
     used += (size_t)got;
     line[used] = 0;
+    // Programme-only blocks need no XML tag walk. Preserve a split
+    // "<channel " opener for the next read, including compact XMLTV.
+    if (current < 0 && !strstr(line, "<channel ")) {
+      size_t cut = used;
+      char *tail = strrchr(line + (used > 8 ? used - 8 : 0), '<');
+      if (tail && !strncmp(tail, "<channel ", line + used - tail))
+        cut = (size_t)(tail - line);
+      if (emit(out, line, cut))
+        return -1;
+      used -= cut;
+      memmove(line, line + cut, used);
+      continue;
+    }
     char *cursor = line, *start = line, *tag;
     while ((tag = strchr(cursor, '<'))) {
       char *end = strchr(tag, '>');
@@ -391,10 +428,14 @@ static int render_guide(Output *out, gzFile f, const char *host,
   }
 }
 
-void guide_get(int fd, bool gzip, bool v6) {
+void guide_get(int fd, bool gzip, bool v6, const char *headers) {
+#ifndef GUIDE_LIMIT
+  (void)headers;
+#endif
   char host[320];
   if (origin(v6, host, sizeof host) < 0) {
-    error_response(fd, 503);
+    if (fd >= 0)
+      error_response(fd, 503);
     return;
   }
   Output out = {.fd = fd};
@@ -410,7 +451,7 @@ void guide_get(int fd, bool gzip, bool v6) {
       Body *hit = slot->body;
       hit->refs++;
       pthread_mutex_unlock(&slot->lock);
-      send_body(fd, slot, hit);
+      send_body(fd, slot, hit, headers);
       return;
     }
     release_body(slot->body);
@@ -447,12 +488,17 @@ void guide_get(int fd, bool gzip, bool v6) {
       Slot *slot = out.slot;
       Body *small = realloc(out.body, sizeof(Body) + out.body->size);
       Body *body = small ? small : out.body;
+      // Use the rendered bytes, including the family-specific icon links.
+      // A catalogue refresh that leaves the document identical keeps its tag.
+      fmt(body->etag, sizeof body->etag, "\"%zx-%08lx-%08lx\"", body->size,
+          crc32(0, body->data, (uInt)body->size),
+          adler32(1, body->data, (uInt)body->size));
       body->refs = 2;
       slot->body = body;
       slot->revision = revision;
       strcpy(slot->host, host);
       pthread_mutex_unlock(&slot->lock);
-      send_body(fd, slot, body);
+      send_body(fd, slot, body, headers);
       goto done;
     }
     free(out.body);
@@ -461,6 +507,8 @@ void guide_get(int fd, bool gzip, bool v6) {
     out.slot = NULL;
   }
 #endif
+  if (fd < 0)
+    goto done;
   if (gzip) {
     int copy = fcntl(fd, F_DUPFD_CLOEXEC, 0);
     if (copy < 0)
@@ -481,9 +529,24 @@ fail:
   if (out.slot)
     pthread_mutex_unlock(&out.slot->lock);
 #endif
-  error_response(fd, 503);
+  if (fd >= 0)
+    error_response(fd, 503);
 done:
   catalog_release(list);
   if (f)
     gzclose(f);
 }
+
+#ifdef __APPLE__
+void guide_warm(void) {
+  // The existing scheduler builds the same bounded cache as a real GET.
+  // -1 means no viewer: never stream oversize content or emit HTTP errors.
+  pthread_mutex_lock(&mu);
+  bool six = state.v6_listening;
+  pthread_mutex_unlock(&mu);
+  if (!stopping)
+    guide_get(-1, true, false, NULL);
+  if (six && !stopping)
+    guide_get(-1, true, true, NULL);
+}
+#endif
