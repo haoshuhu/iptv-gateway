@@ -122,6 +122,19 @@ static int resolve_replay(const Channel *ch, const char *qstart,
   return rc;
 }
 
+static bool find_url(const Channel *ch, unsigned long version, char *out,
+                     size_t cap) {
+  bool found = false;
+  pthread_mutex_lock(&archive_mu);
+  for (int i = 0; archive_version == version && i < archive_n; i++)
+    if (!strcmp(archive[i].no, ch->no)) {
+      found = fmt(out, cap, "%s", archive[i].url) >= 0;
+      break;
+    }
+  pthread_mutex_unlock(&archive_mu);
+  return found;
+}
+
 static int collect(unsigned long version) {
   Catalog *c = catalog_acquire();
   if (!c || c->n == 0) {
@@ -131,7 +144,7 @@ static int collect(unsigned long version) {
   Archive *next = calloc((size_t)c->n, sizeof *next);
   if (!next) {
     catalog_release(c);
-    return 0;
+    return -1;
   }
   char start[40], end[40], qs[128], qe[128];
   time_t sample = auth_replay_sample(version);
@@ -149,21 +162,25 @@ static int collect(unsigned long version) {
       continue; /* the external subscription already supplies this row */
     char url[1024];
     int rc = resolve_replay(ch, qs, qe, url, sizeof url);
-    if (rc == -2 || auth_session_version() != version) {
+    // Retry only the failed station. Do not carry a URL across logins.
+     if ((rc == -1 || rc == -3) && auth_session_version() == version &&
+         !archive_stop_flag && !stopping) {
+       usleep(150000);
+       rc = resolve_replay(ch, qs, qe, url, sizeof url);
+     }
+     if (rc == -2 || auth_session_version() != version) {
       invalid = 1;
       break;
     }
-    if (rc == -1) {
-      // A single channel timeout must not discard every other channel's
-      // capability record.  Stop only after several consecutive transport
-      // failures, which indicates the platform itself is unreachable.
-      if (++failed >= 3)
-        break;
-      usleep(40000);
-      continue;
-    }
-    failed = 0;
-    if (rc == 1) {
+    if (rc < 0) {
+       if (++failed >= 3)
+         break;
+       if (find_url(ch, version, url, sizeof url))
+         rc = 1;
+     } else {
+       failed = 0;
+     }
+     if (rc == 1) {
       fmt(next[n].no, sizeof next[n].no, "%s", ch->no);
       fmt(next[n].url, sizeof next[n].url, "%s", url);
       n++;
@@ -171,11 +188,11 @@ static int collect(unsigned long version) {
     usleep(40000);
   }
   catalog_release(c);
-  if (invalid) {
+  if (invalid || auth_session_version() != version) {
     free(next);
     return -2;
   }
-  if (failed >= 3) {
+  if (failed >= 3 || archive_stop_flag || stopping) {
     free(next);
     return -1;
   }
@@ -333,19 +350,6 @@ static int utc_plus(const time_t t, char *out, size_t cap) {
              ? 0
              : -1;
 }
-static bool find_url(const Channel *ch, unsigned long version, char *out,
-                     size_t cap) {
-  bool found = false;
-  pthread_mutex_lock(&archive_mu);
-  for (int i = 0; archive_version == version && i < archive_n; i++)
-    if (!strcmp(archive[i].no, ch->no)) {
-      found = fmt(out, cap, "%s", archive[i].url) >= 0;
-      break;
-    }
-  pthread_mutex_unlock(&archive_mu);
-  return found;
-}
-
 static int fresh_base(const Channel *ch, time_t begin, time_t finish,
                       char *out, size_t cap) {
   struct tm a, b;
