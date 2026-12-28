@@ -27,6 +27,10 @@ static Row *snapshot(int *count) {
 static bool day_address(char *out, size_t cap, const char *date,
                         const char *id) {
   const char *p = platform.day;
+#ifdef GW_TEST_FEED
+  if (strstr(cfg.xmltv, "{date}"))
+    p = cfg.xmltv;
+#endif
   size_t used = 0;
   while (*p) {
     const char *s = p;
@@ -363,7 +367,7 @@ int guide_build(void) {
   fmt(tmp, sizeof tmp, "%s.tmp", cfg.guide);
   int rc = -1;
 #ifdef GW_TEST_FEED
-  if (*cfg.xmltv)
+  if (*cfg.xmltv && !strstr(cfg.xmltv, "{date}"))
     rc = save_source(cfg.xmltv, tmp, t + cfg.epg_deadline);
   else
 #endif

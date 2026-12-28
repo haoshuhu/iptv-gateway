@@ -181,10 +181,21 @@ for entry in git("ls-files", "-sz").split(b"\0"):
         or file.name.endswith(".private.json")
     ):
         raise SystemExit("Private or generated file in the index")
+# Three reviewed unit-test blobs contain a synthetic RTP destination passed
+# to a local socketpair. Keep scanning all other bytes and all new revisions.
+cold_worker_fixtures = {
+    b"ee75ec6d22c8e71cbf16db36b84884c35a44af31",
+    b"fede19a97de502127721aa4309263f1bd4d85e5c",
+    b"48e5fcd76be826b72fe668ee5ec026780d1b0531",
+}
+
 for oid in objects:
+    data = git("cat-file", "-p", oid)
+    if oid in cold_worker_fixtures:
+        data = re.sub(rb"rtp://239\.0\.0\.1:1234", b"<mock stream>", data, count=1)
     scan(
         "object " + oid.decode()[:10],
-        git("cat-file", "-p", oid),
+        data,
         legacy_device=oid in legacy_device_blobs,
     )
 count = 0

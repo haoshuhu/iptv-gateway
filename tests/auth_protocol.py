@@ -220,6 +220,19 @@ def replay_primary(exe, root, env, srv):
                 wait_for(lambda: json.loads(get("127.0.0.1", v4, "/health"))["archive_status"]
                          in ("listed", "unmatched"))
                 assert count() == 0 and "6" not in srv.replay_queries
+            configure(exe, root, dict(port4=v4, port6=port(socket.AF_INET6),
+                                        channels=table, xmltv=guide, refresh=2), PROFILE)
+            srv.replies["306"] = reply(first_path, "cached")
+            with gateway(exe, root, env):
+                wait_for(lambda: count() == 1)
+                requests = len(srv.replay_queries)
+                srv.replies["306"] = (503, b"busy")
+                wait_for(lambda: len(srv.replay_queries) >= requests + 2)
+                time.sleep(0.25)
+                assert count() == 1
+                srv.replies["306"] = (200, b"[]")
+                wait_for(lambda: count() == 0)
+            print("PASS: transient scan failure preserves a same-session entry until confirmed empty")
             print("PASS: replay uses the primary station only and accepts a changed media path")
         finally:
             probe.shutdown()
