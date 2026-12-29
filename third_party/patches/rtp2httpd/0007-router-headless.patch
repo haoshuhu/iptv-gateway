@@ -1,0 +1,64 @@
+--- a/src/embedded_web.c
++++ b/src/embedded_web.c
+@@ -1,4 +1,19 @@
+ #include "configuration.h"
+ #include "connection.h"
++#ifdef GW_ROUTER
++#include "embedded_web.h"
++#include "http.h"
++
++/* Playback clients only use the gateway, never the private worker UI. */
++void handle_embedded_file(connection_t *c, const char *path) {
++  (void)path;
++  http_send_404(c);
++}
++
++void handle_web_app_manifest(connection_t *c, bool player_page) {
++  (void)player_page;
++  http_send_404(c);
++}
++#else
+ #include "embedded_web_data.h"
+ #include "http.h"
+@@ -342,2 +357,3 @@
+   }
+ }
++#endif
+--- a/src/connection.c
++++ b/src/connection.c
+@@ -1012,3 +1012,7 @@
+   if (path_equals(path, path_len, status_sse_route)) {
++#ifdef GW_ROUTER
++    http_send_404(c);
++#else
+     status_handle_sse_init(c);
++#endif
+     return 1;
+--- a/src/status.h
++++ b/src/status.h
+@@ -22,3 +22,8 @@
+ /* Maximum number of log entries to keep in circular buffer */
++#ifdef GW_ROUTER
++/* No web log consumer. Keep the ring valid for common bookkeeping. */
++#define STATUS_MAX_LOG_ENTRIES 1
++#else
+ #define STATUS_MAX_LOG_ENTRIES 100
++#endif
+ #define STATUS_LOG_ENTRY_LEN 1024
+--- a/src/utils.c
++++ b/src/utils.c
+@@ -304 +304,3 @@
+-  status_add_log_entry(level, message);
++#ifndef GW_ROUTER
++  status_add_log_entry(level, message);
++#endif
+--- a/src/status.c
++++ b/src/status.c
+@@ -391,2 +391,7 @@
+ static void status_trigger_event(status_event_type_t event_type) {
++#ifdef GW_ROUTER
++  /* No SSE listeners. Keep the disconnect notification path intact. */
++  if (event_type == STATUS_EVENT_SSE_UPDATE)
++    return;
++#endif
+   uint8_t event_byte = (uint8_t)event_type;

@@ -2,7 +2,7 @@
 
 > **开发版 1.2.7**　运行 `iptv-gateway --version` 核对版本。在 Mac 使用 Clash 虚拟网卡时，可在 `defaults.conf` 把 `iptv_interface` 设为接入天津联通的网卡，例如 `en0`。留空跟随系统路由。它独立于选择 IPv6 地址的 `interface`。
 
-本机浏览器打开 `http://127.0.0.1:31090/diagnostics` 可查看当前播放、最近 16 次请求、起播失败原因和节目缺失日期。端口换成自己的 `port4`。诊断页仅允许本机 IPv4 回环访问，每 5 秒刷新。Mac 使用 `main`，K2P B1 等资源有限的设备使用 `k2p_test`。
+本机浏览器打开 `http://127.0.0.1:31090/diagnostics` 可查看当前播放、最近 16 次请求、起播失败原因和节目缺失日期。端口换成自己的 `port4`。诊断页仅允许本机 IPv4 回环访问，每 5 秒刷新。Mac 和 K2P B1 都可从 `main` 构建。OpenWrt 编译时自动启用路由器优化，`k2p_test` 保留作对照。
 
 > **回看修复**　v1.0.0 至 v1.2.2 在会话失效后可能出现直播正常、回看消失。请升级到 v1.2.3 或更新版本，保留原配置，重启网关后刷新播放列表。
 
@@ -158,6 +158,8 @@ tv6.example.org {
 
 **先按用途选并发。** 只在家看电视的电脑可从 `clients=2`、`uhd_clients=1` 开始。专门录制的电脑可保留桌面版 `clients=80`、`uhd_clients=0`，按实际带宽限制录制器的分片并发。80 路只验证了模拟连接，真实线路验证了两路同时下载。M1 单路 4K 中转对照测试中，调整本地收发缓冲后，单核 CPU 占用从 5.71% 降到 4.58%，详见 [Mac 对照与后台任务开销](docs/IPTV-TECH-SHARE.md#mac-上多走一步也有代价吗)。
 
+1.2.7 的路由器版在普通组播首次提前发送后，等包序号对齐就转入共享批量发送。内部媒体网页已裁掉，网关诊断页保留。参见[K2P 换台策略和测试结果](docs/IPTV-TECH-SHARE.md#k2p-换台时怎么少做重复工作)。
+
 K2P B1 的 128 MiB 档按需复用压缩节目单，IPv4、IPv6 各最多缓存 1 MiB，不写闪存。小米 mini 的 64 MiB 档继续按请求压缩。Mac 的本机套接字调整只用于 macOS，K2P 继续使用 Linux `splice`。
 
 K2P B1 使用 `arm_cortex-a9` 静态压缩包，小米路由 mini 使用 `mipsel_24kc` IPK。两者默认各允许 2 路连接，其中超高清限 1 路。K2P B1 单路 4K 直播实测 CPU 忙 76.3%，同时再看一路高清约 89.2%。兼做主路由时建议 `clients=1` 起步。小米 mini 建议先试一路高清，性能须在本机验证。参见[安装步骤](docs/IPTV-TECH-SHARE.md#openwrt-路由器)和[单核 CPU 实测](docs/IPTV-TECH-SHARE.md#为什么还有空闲内存电视却卡了)。
@@ -240,6 +242,8 @@ git submodule status
 | `third_party/patches/rtp2httpd/0003-log-redaction.patch`       | 限制媒体日志中的敏感请求信息                |
 | `third_party/patches/rtp2httpd/0004-router-control-pool.patch` | 降低路由器媒体控制缓冲的分配开销              |
 | `third_party/patches/rtp2httpd/0005-macos-local-batch.patch` | macOS 本机视频发送缓冲 |
+| `third_party/patches/rtp2httpd/0006-router-multicast-start.patch` | 路由器普通组播首次提前发送后，序号对齐就转入共享批次 |
+| `third_party/patches/rtp2httpd/0007-router-headless.patch` | 去掉路由器内部媒体网页、网页日志副本和状态推送 |
 
 ### 构建与验收代码
 

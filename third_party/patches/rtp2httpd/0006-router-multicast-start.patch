@@ -1,0 +1,12 @@
+--- a/src/stream.h
++++ b/src/stream.h
+@@ -134,2 +134,9 @@
+ static inline int stream_is_starting(const stream_context_t *ctx, int64_t now) {
++#ifdef GW_ROUTER
++  /* Keep the first early write. Once queued, let ordinary multicast viewers
++   * join shared batches at the upstream sequence-alignment check. */
++  if (ctx->last_startup_flush && ctx->mcast.source && !ctx->rtsp && !ctx->snapshot.initialized &&
++      !ctx->fcc.initialized && !fec_is_enabled(&ctx->fec))
++    return 0;
++#endif
+   return now - ctx->start_time < STREAM_STARTUP_MS;

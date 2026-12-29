@@ -705,7 +705,7 @@ Git 子模块可以理解为在工程里附上两张软件的版本卡。卡上�
 
 先看 `git submodule status` 的两个提交号。CMake 在构建目录复制媒体源码，按文件名顺序严格套用补丁，任何一处应用失败就停止配置。这样 `git diff --submodule=log` 展示版本变更，`third_party/patches/rtp2httpd` 展示本地修改。切勿只改 `build/release/media-src`，下次配置会重建该目录。
 
-对应代码见 [.gitmodules L1–6](../.gitmodules#L1-L6) · [CMakeLists.txt L14–58](../CMakeLists.txt#L14-L58)。
+对应代码见 [.gitmodules L1–6](../.gitmodules#L1-L6) · [CMakeLists.txt L14–66](../CMakeLists.txt#L14-L66)。
 
 #### rtp2httpd v3.18.1，负责媒体接收
 
@@ -722,21 +722,23 @@ Git 子模块可以理解为在工程里附上两张软件的版本卡。卡上�
 
 对应代码见 [media.c · start_media L11–41](../src/stream/media.c#L11-L41) · [transport.c · open_source L78–209](../src/stream/transport.c#L78-L209) · [third_party/rtp2httpd/src/service.c L901–910](https://github.com/stackia/rtp2httpd/blob/9b8b0a38baea7d5819e1fd4de2c02c2f00983a65/src/service.c#L901-L910) · [third_party/rtp2httpd/CMakeLists.txt L38–73](https://github.com/stackia/rtp2httpd/blob/9b8b0a38baea7d5819e1fd4de2c02c2f00983a65/CMakeLists.txt#L38-L73) · [third_party/rtp2httpd/src/http.c L583–585](https://github.com/stackia/rtp2httpd/blob/9b8b0a38baea7d5819e1fd4de2c02c2f00983a65/src/http.c#L583-L585) · [third_party/rtp2httpd/src/m3u.c L1097–1101](https://github.com/stackia/rtp2httpd/blob/9b8b0a38baea7d5819e1fd4de2c02c2f00983a65/src/m3u.c#L1097-L1101)。
 
-Mac 测试分支采用 [rtp2httpd 上游](https://github.com/stackia/rtp2httpd) 正式版 v3.18.1，关闭用不到的内嵌网页播放器。仓库保留五个补丁，其中第四个只在路由器构建时生效。补丁由 CMake 应用到构建副本，子模块工作区保持原样。
+主分支的桌面版与路由器版都采用 [rtp2httpd 上游](https://github.com/stackia/rtp2httpd) 正式版 v3.18.1，关闭用不到的内嵌网页播放器。仓库保留七个补丁，其中第四、第六和第七个只在路由器构建时生效。补丁由 CMake 应用到构建副本，子模块工作区保持原样。
 
 1. `0001` 检查 ZX 标记、偏移 8 字节处的 TS 同步字节及 188 字节对齐，符合时移除 8 字节前缀。测试覆盖裸 ZX 和 RTP 内的 ZX。
 2. `0002` 把组播无数据等待从 1 秒改为 5 秒。测试副本中相应的客户端等待从 5 秒改为 9 秒，避免与服务端同时超时。
 3. `0003` 隐去命中 URL、查询串和部分敏感请求头特征的媒体日志。仍需把日志当作私有文件保管。
 4. `0004` 仅在路由器构建中把控制池上限从 4096 条降到 256 条，缩小理论容量。桌面保持上游值。
 5. `0005` 在 macOS 上给本机媒体套接字申请 128 KiB 发送缓冲。主程序也申请 128 KiB 接收缓冲，减少同一批视频被拆成多次传送的机会。系统拒绝请求时沿用系统值。
+6. `0006` 给路由器的普通组播保留第一次提前发送，随后允许切入共享批量转发。原有的 RTP 序号检查仍然生效。RTSP 回看、截图、快速换台和正在纠错的流沿用上游处理。
+7. `0007` 去掉路由器内部媒体进程的网页、图标、网页日志副本和网页推送通知。仍保留系统日志、断开连接通知，以及网关自己的 `/health`、`/status` 和本机诊断页。
 
 对应代码见 [third_party/patches/rtp2httpd/0001-zx-frame.patch L1–41](../third_party/patches/rtp2httpd/0001-zx-frame.patch#L1-L41) · [third_party/patches/rtp2httpd/0002-multicast-timeout.patch L1–11](../third_party/patches/rtp2httpd/0002-multicast-timeout.patch#L1-L11) · [tests/media-timeout.patch L1–11](../tests/media-timeout.patch#L1-L11) · [third_party/patches/rtp2httpd/0003-log-redaction.patch L1–15](../third_party/patches/rtp2httpd/0003-log-redaction.patch#L1-L15) · [third_party/patches/rtp2httpd/0004-router-control-pool.patch L1–10](../third_party/patches/rtp2httpd/0004-router-control-pool.patch#L1-L10) · [third_party/patches/rtp2httpd/0005-macos-local-batch.patch L1–16](../third_party/patches/rtp2httpd/0005-macos-local-batch.patch#L1-L16)。
 
 **为什么保留这些补丁？** 前四项分别解决本地封装、无数据等待、日志隐私和路由器内存上限，均可在 v3.18.1 的源码副本上无模糊匹配地应用。两种 ZX 测试在两个版本的打补丁副本上均通过。五秒等待是容忍短时断流的取舍，真无信号时会比上游多等四秒。控制池按需分配，缩小上限不等于启动就省下这么多内存。
 
-在 Mac 的 v3.17.2 对照环境中单独撤掉 `0005`，658 直播的网关与媒体进程合计 CPU 从单核约 3.43% 上升到 5.57%（每版两轮，每轮七秒）。单独撤掉 `0006`，301 高清收到首批 1,316 字节的中位数从 13 毫秒变成 59 毫秒（每版五轮）。
+在 Mac 的 v3.17.2 对照环境中单独撤掉 `0005`，658 直播的网关与媒体进程合计 CPU 从单核约 3.43% 上升到 5.57%（每版两轮，每轮七秒）。单独撤掉当时按高清频道名触发的首包补丁，301 高清收到首批 1,316 字节的中位数从 13 毫秒变成 59 毫秒（每版五轮）。
 
-v3.18.1 更改了连接入口，已把 `0005` 移到新入口。上游会在每个新观众加入后的五秒内，约每 10 毫秒检查一次是否可以发送，之后再并入共享批次。因此本分支已移除 `0006` 和内部专用请求头。
+v3.18.1 更改了连接入口，已把 `0005` 移到新入口。上游会在每个新观众加入后的五秒内，约每 10 毫秒检查一次是否可以发送，之后再并入共享批次。桌面版保持这个节奏。路由器版按上面第六项提前切换，不需要额外请求头，也不依赖频道名称。
 
 **把起播和稳定播放分开测。** 在 Mac 上用同一版网关，按旧、新、新、旧的顺序轮换媒体组件，两版都保留本机发送缓冲。每轮从收到响应头开始测 20 秒，CPU 合计网关与媒体进程，100% 表示一个核。
 
@@ -745,7 +747,7 @@ v3.18.1 更改了连接入口，已把 `0005` 移到新入口。上游会在每�
 | 301 高清，约 10 Mbps | 1.39% → 1.89% | 1.63% → 1.43% | 53 → 20 毫秒 |
 | 658 超高清，约 40 Mbps | 3.70% → 4.19% | 3.57% → 3.33% | 15 → 12 毫秒 |
 
-每次读取 64 个 TS 包，约 12 KiB。P99 表示 99% 的读取间隔不超过表中时长。两版进程合计常驻内存约 11 MiB。短测中起播多用约单核的 0.5 个百分点，随后没有明显增加。接收更均匀不保证更早出画。K2P 频繁换台时可能承受更多唤醒，暂保留 v3.17.2，以上数据不能当作路由器实测。
+每次读取 64 个 TS 包，约 12 KiB。P99 表示 99% 的读取间隔不超过表中时长。两版进程合计常驻内存约 11 MiB。短测中起播多用约单核的 0.5 个百分点，随后没有明显增加。接收更均匀不保证更早出画。以上测量没有启用路由器专用补丁，不能当作 K2P 真机实测。
 
 ##### 为什么回看已经连上了，播放器却还是黑屏？ZX 补丁做了什么？
 
@@ -819,7 +821,7 @@ GW="$PWD/build/release/iptv-gateway"
 
 `init` 在选定的配置目录中补齐缺失文件。下面说明各平台默认会选哪个目录，以及系统服务如何指定目录。
 
-对应代码见 [tools/build.sh L1–17](../tools/build.sh#L1-L17) · [tools/embed.py L1–48](../tools/embed.py#L1-L48) · [CMakeLists.txt L54–93](../CMakeLists.txt#L54-L93) · [main.c · main L109–152](../src/main.c#L109-L152) · [config.c · init_config L54–72](../src/config/config.c#L54-L72)。
+对应代码见 [tools/build.sh L1–17](../tools/build.sh#L1-L17) · [tools/embed.py L1–48](../tools/embed.py#L1-L48) · [CMakeLists.txt L62–101](../CMakeLists.txt#L62-L101) · [main.c · main L109–152](../src/main.c#L109-L152) · [config.c · init_config L54–72](../src/config/config.c#L54-L72)。
 
 #### 各平台的配置存在哪里
 
@@ -908,6 +910,10 @@ tools/openwrt.sh k2pb1
 tools/openwrt.sh mt7620
 ```
 
+每次交叉编译都单独创建临时构建目录，只复用已解压的 SDK。这能避免切换分支后，编译器误用另一个分支同名的目标文件。常规编译使用 `MinSizeRel`，链接时剔除媒体程序中未引用的函数和数据。做 CPU 对照时可以用 `tools/openwrt.sh --aggressive k2pb1` 生成实验包。实验包保存在 `dist/openwrt-k2pb1-128mib-aggressive/`，不会覆盖常规包。只改变媒体进程的编译方式，配置文件不变。实验模式在交叉编译时用串行 LTO 链接，避开 OpenWrt GCC 14.3 并行链接时出现的编译器内部错误。再次使用普通命令会恢复默认设置。
+
+对应代码见 [CMakeLists.txt L41–55](../CMakeLists.txt#L41-L55) · [tools/openwrt.sh L1–23](../tools/openwrt.sh#L1-L23) · [deploy/openwrt/build.sh L17–28](../deploy/openwrt/build.sh#L17-L28) · [third_party/rtp2httpd/CMakeLists.txt L143–154](https://github.com/stackia/rtp2httpd/blob/9b8b0a38baea7d5819e1fd4de2c02c2f00983a65/CMakeLists.txt#L143-L154)。
+
 **安装时只选本机对应的一种包。** 先核对 SHA256SUMS 并把包复制到路由器的 `/tmp`。升级前先停服务、备份 `/etc/iptv-gateway`，检查剩余空间。K2P B1 的静态包直接解压到根目录，内含两个程序、命令链接、服务脚本和许可。小米的 IPK 由 opkg 管理。
 
 ```sh
@@ -932,7 +938,7 @@ iptv-gateway status
 
 路由器由 procd 看护，重启用 `/etc/init.d/iptv-gateway restart`。`init` 创建的配置在 `/etc/iptv-gateway`，建议自行加密备份。程序内有定时任务，无需再加 cron。系统日志若另行配置为写入闪存，仍会产生写入。
 
-对应代码见 [tools/get-sdk.sh L1–12](../tools/get-sdk.sh#L1-L12) · [deploy/openwrt/sdk.lock L1–5](../deploy/openwrt/sdk.lock#L1-L5) · [tools/openwrt.sh L1–15](../tools/openwrt.sh#L1-L15) · [deploy/openwrt/build.sh L1–61](../deploy/openwrt/build.sh#L1-L61) · [deploy/openwrt/iptv-gateway.init L1–14](../deploy/openwrt/iptv-gateway.init#L1-L14)。
+对应代码见 [tools/get-sdk.sh L1–12](../tools/get-sdk.sh#L1-L12) · [deploy/openwrt/sdk.lock L1–5](../deploy/openwrt/sdk.lock#L1-L5) · [tools/openwrt.sh L1–23](../tools/openwrt.sh#L1-L23) · [deploy/openwrt/build.sh L1–69](../deploy/openwrt/build.sh#L1-L69) · [deploy/openwrt/iptv-gateway.init L1–14](../deploy/openwrt/iptv-gateway.init#L1-L14)。
 
 #### 电脑上能看，换成客厅电视或外面的手机，地址怎么填？
 
@@ -1132,6 +1138,29 @@ Linux 上，网关先按原规则检查请求地址、HTTP 响应和首个 188 �
 
 对应代码见 [config.c · seed_file L23–36](../src/config/config.c#L23-L36) · [config.c · configure L346–451](../src/config/config.c#L346-L451)。
 
+#### K2P 换台时怎么少做重复工作？
+
+两台电视看同一个频道，就像两个人订同一份报纸。新订户先单独收到第一份，等双方手里的期号对齐，就能共用同一批配送。期号没对上就继续分开发，防止跳过一段或重复上一段。这里的期号对应 RTP 包序号。只有一台电视时也能省去每个数据包都做两遍排序的开销。
+
+在电视直播里切换高清和 4K 时，建议观察出声、出画后是否又停顿，并对照诊断页的首包时间。再让另一台设备中途加入同一个频道，确认原来的画面还在继续。切换后会按批发送，首包快不保证首帧快，低码率时两批之间的等待可能比桌面版长。
+
+对应代码见 [third_party/patches/rtp2httpd/0006-router-multicast-start.patch L1–12](../third_party/patches/rtp2httpd/0006-router-multicast-start.patch#L1-L12) · [third_party/rtp2httpd/src/multicast.c L721–742](https://github.com/stackia/rtp2httpd/blob/9b8b0a38baea7d5819e1fd4de2c02c2f00983a65/src/multicast.c#L721-L742) · [third_party/patches/rtp2httpd/0007-router-headless.patch L1–64](../third_party/patches/rtp2httpd/0007-router-headless.patch#L1-L64) · [router.py · check_multicast L141–216](../tests/router.py#L141-L216) · [router.py · check_media_pages L219–230](../tests/router.py#L219-L230)。
+
+**要不要开激进编译？** 默认关。2026 年 12 月 29 日，在 Mac 上的 ARM64 Linux 容器里用本地模拟 RTP 组播，分别比较主分支 `1427b4a`、本次常规优化版、同样代码额外开启 `ENABLE_AGGRESSIVE_OPT` 的实验版。三组都使用 rtp2httpd 3.18.1，每档每组交替跑四轮，共 24 轮。每轮 7.6 秒，分别取前 4.7 秒、最后 2.4 秒的媒体进程单核 CPU 占用中位数，100% 表示占满一核。计时只含媒体主进程和工作进程，未计网关转发、电视解码或路由器的其他工作。
+
+| 模拟码率与阶段 | 修改前 | 常规优化版 | 额外开激进优化 |
+| --- | ---: | ---: | ---: |
+| 10 Mbps 起播 | 1.57% | 1.23% | 1.29% |
+| 10 Mbps 持续接收 | 1.36% | 1.22% | 1.24% |
+| 40 Mbps 起播 | 2.37% | 2.10% | 2.09% |
+| 40 Mbps 持续接收 | 2.11% | 2.16% | 2.09% |
+
+常规版主要节省起播时的 CPU。40 Mbps 持续接收的中位数略有上升。激进优化在两档码率下的收益方向不同，样本很短，不能据此承诺真机更省电或更快出画。10 Mbps 的首批数据中位数从 9.22 毫秒变成 10.23 毫秒，40 Mbps 从 4.19 毫秒变成 3.19 毫秒。这里没有进行视频解码。
+
+K2P B1 静态包由 502,808 字节降至 335,528 字节，激进版为 338,072 字节。按 ARM32 编译器计算，媒体共享状态区从 267,912 字节缩到 164,160 字节。它按需占用物理内存，不能直接把差额当作节省的常驻内存。
+
+64 和 128 MiB 的原生 ARM64 容器均通过同台双路、晚加入、序号回绕、乱序、重复包、模拟 RTSP 回看和节目单刷新检查。两份 ARM32 包的媒体程序在模拟环境通过了双路 RTSP 与三次节目单刷新。模拟器对组播加组调用 `MCAST_JOIN_GROUP` 返回协议不可用，明确跳过该项。K2P 的实际组播、换台和 CPU 仍待真机验证。
+
 #### 换台卡住时，怎么查 1.2.7 的播放记录？
 
 在运行网关的电脑上打开 `http://127.0.0.1:31090/diagnostics`。如果 IPv4 端口改成了 7090，网址也换成 7090。路由器用户可从电脑做本地 SSH 转发，例如 `ssh -N -L 18090:127.0.0.1:31090 root@router.lan`，换成实际路由器地址和网关端口，再打开 `http://127.0.0.1:18090/diagnostics`。该页面只接受本机 IPv4 回环连接和本机 Host。
@@ -1215,7 +1244,7 @@ Mac 在恢复或生成节目单后，由原有调度线程分别准备两份压�
 
 #### 为什么首包到了，电视还没出画？
 
-播放器先要知道这条流里哪一路是视频，再找到可以独立解码的画面。以前第一批画面数据也要等到凑足一批才发。现在媒体进程在新观众起播的前五秒内缩短发送间隔。网关把响应头和通过校验的首个 188 字节 TS 包一起发出。原来的 RTP 排序、后续批量转发和 Linux 的 `splice` 仍然使用。首包提早到达后，播放器仍可能要等下一次关键帧。没有为此预拉相邻频道，也没有增加视频缓存。
+播放器先要知道这条流里哪一路是视频，再找到可以独立解码的画面。以前第一批画面数据也要等到凑足一批才发。现在桌面版在新观众起播的前五秒内缩短发送间隔，路由器版普通组播在首次提前发送后尽快切回批量转发。网关把响应头和通过校验的首个 188 字节 TS 包一起发出。原来的 RTP 排序、后续批量转发和 Linux 的 `splice` 仍然使用。首包提早到达后，播放器仍可能要等下一次关键帧。没有为此预拉相邻频道，也没有增加视频缓存。
 
 对应代码见 [third_party/rtp2httpd/src/stream.h L129–144](https://github.com/stackia/rtp2httpd/blob/9b8b0a38baea7d5819e1fd4de2c02c2f00983a65/src/stream.h#L129-L144) · [third_party/rtp2httpd/src/multicast.c L620–625](https://github.com/stackia/rtp2httpd/blob/9b8b0a38baea7d5819e1fd4de2c02c2f00983a65/src/multicast.c#L620-L625) · [transport.c · relay L338–434](../src/stream/transport.c#L338-L434)。
 
@@ -1342,7 +1371,7 @@ Mac 在恢复或生成节目单后，由原有调度线程分别准备两份压�
 
 每一项在 182 个采样点里取最大值。合计先在同一时刻相加，再找峰值。两路同时播放、第三路被拒和三次刷新都符合预期。这些数字只代表这轮短时模拟，实际路由器还要测无线转发、处理器负载和两路高码率节目。详见[本机线路验收](#第四部分-实际测到了什么)。
 
-对应代码见 [tools/router-test.sh L1–21](../tools/router-test.sh#L1-L21) · [router.py · process_pss L81–112](../tests/router.py#L81-L112) · [router.py · sample L115–136](../tests/router.py#L115-L136) · [router.py · exercise L139–280](../tests/router.py#L139-L280)。
+对应代码见 [tools/router-test.sh L1–21](../tools/router-test.sh#L1-L21) · [router.py · process_pss L83–114](../tests/router.py#L83-L114) · [router.py · sample L117–138](../tests/router.py#L117-L138) · [router.py · exercise L233–385](../tests/router.py#L233-L385)。
 
 ---
 
@@ -1580,6 +1609,8 @@ IPv6 使用 `http://[::1]:31096/playlist.m3u?token=你的家庭令牌`，从本�
 | `third_party/patches/rtp2httpd/0003-log-redaction.patch`       | 限制媒体日志中的敏感请求信息                |
 | `third_party/patches/rtp2httpd/0004-router-control-pool.patch` | 降低路由器媒体控制缓冲的分配开销              |
 | `third_party/patches/rtp2httpd/0005-macos-local-batch.patch` | macOS 本机视频发送缓冲 |
+| `third_party/patches/rtp2httpd/0006-router-multicast-start.patch` | 路由器普通组播首次提前发送后，序号对齐就转入共享批次 |
+| `third_party/patches/rtp2httpd/0007-router-headless.patch` | 去掉路由器内部媒体网页、网页日志副本和状态推送 |
 
 ### 构建与验收代码
 

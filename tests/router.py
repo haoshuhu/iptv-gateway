@@ -7,8 +7,10 @@ import http.server
 import json
 import platform
 import re
+import socket
 import socketserver
 import struct
+import subprocess
 import sys
 import tempfile
 import threading
@@ -136,6 +138,98 @@ def sample(pid):
     )
 
 
+def check_multicast(worker, root):
+    """A late join must not drop or repeat TS at the shared batch handoff."""
+    group = "239.255.0.1"
+    address = str(root / "multicast.sock")
+    conf = root / "multicast.ini"
+    conf.write_text(
+        "[global]\nworkers = 1\nmaxclients = 2\nverbosity = 4\n"
+        f"upstream-interface = lo\n[bind]\n{address}\n[services]\n"
+    )
+    log = root / "multicast.log"
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sender, log.open("wb") as output:
+        sender.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_IF, socket.inet_aton(HOST))
+        sender.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_TTL, 0)
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
+            probe.bind(("", 0))
+            port = probe.getsockname()[1]
+
+        def join(client, count):
+            client.settimeout(3)
+            client.connect(address)
+            client.sendall(
+                f"GET /rtp/{group}:{port} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n".encode()
+            )
+
+            def attached():
+                messages = log.read_bytes()
+                return messages.count(b"Subscriber attached") == count or b"join failed:" in messages
+
+            wait_for(attached)
+            messages = log.read_bytes()
+            if b"join failed:" in messages:
+                if count == 1 and emulated(worker) and b"join failed: Protocol not available" in messages:
+                    # qemu-user does not translate MCAST_JOIN_GROUP on some hosts.
+                    print("SKIP multicast: emulated MCAST_JOIN_GROUP returned ENOPROTOOPT")
+                    return False
+                raise AssertionError(messages[-1000:])
+            return True
+
+        def burst(start, stop):
+            # Include a sequence wrap, one out-of-order pair and a duplicate.
+            order = list(range(start, stop))
+            order[2:4] = [start + 3, start + 2]
+            order.insert(12, start + 10)
+            for i in order:
+                header = struct.pack("!BBHII", 128, 33, (65520 + i) & 65535, 90 * i, 42)
+                sender.sendto(header + payload(i), (group, port))
+                time.sleep(0.001)
+            return b"".join(payload(i) for i in range(start, stop))
+
+        def payload(index):
+            return (PACKET[:4] + struct.pack("!I", index) + PACKET[8:]) * 7
+
+        with subprocess.Popen([worker, "--config", conf], stdout=output, stderr=output) as proc:
+            try:
+                wait_for(lambda: Path(address).exists())
+                with socket.socket(socket.AF_UNIX) as first, socket.socket(socket.AF_UNIX) as second:
+                    if not join(first, 1):
+                        return
+                    one = burst(0, 64)
+                    with http.client.HTTPResponse(first) as a:
+                        a.begin()
+                        assert a.status == 200 and a.read(len(one)) == one
+                        join(second, 2)
+                        both = burst(64, 192)
+                        with http.client.HTTPResponse(second) as b:
+                            b.begin()
+                            assert b.status == 200 and b.read(len(both)) == both
+                            assert a.read(len(both)) == both
+                        assert log.read_bytes().count(b"Subscriber joined shared payload batches") == 2
+            finally:
+                proc.terminate()
+                try:
+                    proc.wait(timeout=4)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+    print("PASS multicast shared handoff, late join, reorder, duplicate and sequence wrap")
+
+
+def check_media_pages(port):
+    # The public diagnostics belong to the gateway, not its private backend.
+    assert json.loads(get(HOST, port, "/status"))["ok"]
+    assert "正在播放" in get(HOST, port, "/diagnostics").decode()
+    for path in ("/player", "/status", "/status/sse", "/assets/icon-192.png", "/player.webmanifest"):
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
+            sock.settimeout(3)
+            sock.connect(str(RUN / "media.sock"))
+            sock.sendall(f"GET {path} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n".encode())
+            with http.client.HTTPResponse(sock) as reply:
+                reply.begin()
+                assert reply.status == 404, (path, reply.status)
+
+
 def exercise(root, rtsp, logos):
     feed = root / "feed"
     guide = root / "xml.gz"
@@ -200,7 +294,15 @@ def exercise(root, rtsp, logos):
     portal = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Portal)
     portal.token_calls = portal.auth_calls = portal.login_calls = portal.tvod_calls = 0
     portal.redirect_calls = 0
+    portal.login_replies = []
+    portal.empty_once = False
     portal.expire_next = False
+    portal.replay_queries = []
+    portal.replies = {
+        no: (200, b'{"playUrl":"rtsp://127.0.0.1:554/fake"}') for no in ("6", "306")
+    }
+    portal_errors = []
+    portal.handle_error = lambda request, address: portal_errors.append(sys.exc_info()[1])
     threading.Thread(target=portal.serve_forever, daemon=True).start()
     auth_env = {
         "GW_TEST_AUTH_PORTAL": f"127.0.0.1:{portal.server_port}",
@@ -212,6 +314,7 @@ def exercise(root, rtsp, logos):
       with running(Path(sys.argv[1]), root, bypass=False, extra_env=auth_env) as gateway:
         wait_for(lambda: health()["ok"])
         assert health()["epg_progs"] == 56426
+        check_media_pages(port)
         threads = [
             threading.Thread(target=client, args=(i,), daemon=True) for i in range(2)
         ] + [threading.Thread(target=monitor, daemon=True)]
@@ -254,6 +357,8 @@ def exercise(root, rtsp, logos):
         if errors:
             raise errors[0]
         assert len(samples) > 40
+        if portal_errors:
+            raise portal_errors[0]
         assert portal.login_calls >= 1 and portal.tvod_calls >= 1
         peaks = list(map(max, zip(*samples)))
         print(
@@ -292,6 +397,7 @@ if __name__ == "__main__":
         for server in (media, pictures):
             threading.Thread(target=server.serve_forever, daemon=True).start()
         try:
+            check_multicast(Path(sys.argv[1]).with_name("rtp2httpd"), Path(d))
             exercise(Path(d), media.server_address[1], pictures.server_address[1])
             assert media.seen_user_agents == {AUTH_DEFAULT["stb_ua"]}
         except Exception:

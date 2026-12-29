@@ -14,16 +14,24 @@ toolchains=("$STAGING_DIR"/toolchain-*/bin/*-openwrt-linux-gcc)
 cc=${toolchains[0]}
 arch=$(basename "$STAGING_DIR"/target-*)
 arch=${arch#target-}; arch=${arch%_musl*}
-cmake -S /tree -B obj -DCMAKE_SYSTEM_NAME=Linux -DCMAKE_SYSTEM_PROCESSOR="${arch%%_*}" \
+# Different worktrees mount at the same /tree path. Never reuse their object
+# files based on timestamps. Keep only the SDK in the persistent volume.
+obj=$(mktemp -d)
+trap 'rm -rf "$obj"' EXIT
+cmake -S /tree -B "$obj" -DCMAKE_SYSTEM_NAME=Linux -DCMAKE_SYSTEM_PROCESSOR="${arch%%_*}" \
   -DCMAKE_C_COMPILER="$cc" -DCMAKE_BUILD_TYPE=MinSizeRel -DROUTER=ON -DMEMORY_PROFILE="${MEMORY_PROFILE:-64}" \
+  -DENABLE_AGGRESSIVE_OPT="${ENABLE_AGGRESSIVE_OPT:-OFF}" \
   -DCMAKE_C_FLAGS="-ffile-prefix-map=/tree=." -DCMAKE_EXE_LINKER_FLAGS="-static"
-cmake --build obj --target "$2" -j3
+# OpenWrt GCC 14.3 can crash returning a make jobserver token during LTO.
+jobs=3
+if [[ ${ENABLE_AGGRESSIVE_OPT:-OFF} == ON ]]; then jobs=1; fi
+cmake --build "$obj" --target "$2" -j"$jobs"
 [[ "$2" == all ]] || exit 0
 pkg=$(mktemp -d)
-trap 'rm -rf "$pkg"' EXIT
+trap 'rm -rf "$obj" "$pkg"' EXIT
 mkdir -p "$pkg"/{CONTROL,usr/lib/iptv-gateway,etc/init.d,usr/bin,usr/share/iptv-gateway}
 for prog in iptv-gateway rtp2httpd; do
-  install -m755 "obj/$prog" "$pkg/usr/lib/iptv-gateway/$prog"
+  install -m755 "$obj/$prog" "$pkg/usr/lib/iptv-gateway/$prog"
   bin="$pkg/usr/lib/iptv-gateway/$prog"
   "${cc%gcc}strip" "$bin"
   file "$bin"
