@@ -1,6 +1,6 @@
 # 天津联通 IPTV 网关
 
-> **开发版 1.2.7**　运行 `iptv-gateway --version` 核对版本。在 Mac 使用 Clash 虚拟网卡时，可在 `defaults.conf` 把 `iptv_interface` 设为接入天津联通的网卡，例如 `en0`。留空跟随系统路由。它独立于选择 IPv6 地址的 `interface`。
+> **正式版 v1.2.7** · [下载安装包](https://github.com/haoshuhu/iptv-gateway/releases/tag/v1.2.7) · [查看本版源码](https://github.com/haoshuhu/iptv-gateway/tree/v1.2.7)　运行 `iptv-gateway --version` 核对版本。在 Mac 使用 Clash 虚拟网卡时，可在 `defaults.conf` 把 `iptv_interface` 设为接入天津联通的网卡，例如 `en0`。留空跟随系统路由。它独立于选择 IPv6 地址的 `interface`。
 
 本机浏览器打开 `http://127.0.0.1:31090/diagnostics` 可查看当前播放、最近 16 次请求、起播失败原因和节目缺失日期。端口换成自己的 `port4`。诊断页仅允许本机 IPv4 回环访问，每 5 秒刷新。Mac 和 K2P B1 都可从 `main` 构建。OpenWrt 编译时自动启用路由器优化，`k2p_test` 保留作对照。
 

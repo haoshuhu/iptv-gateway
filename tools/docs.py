@@ -310,6 +310,10 @@ def validate_links(documents):
                 if re.fullmatch(r"https://github\.com/[A-Za-z0-9-]+/(?!\.{1,2}/?$)[A-Za-z0-9_.-]+/?", href):
                     count += 1
                     continue
+                # Release and source links share the same version tag, created after validation.
+                if re.fullmatch(r"https://github\.com/haoshuhu/iptv-gateway/(?:releases/tag|tree)/v[0-9]+\.[0-9]+\.[0-9]+", href):
+                    count += 1
+                    continue
                 blob = re.fullmatch(r"/([^/]+/[^/]+)/blob/([0-9a-f]{40})/(.+)", url.path)
                 assert url.netloc == "github.com" and blob and blob[1] in upstream, (source, href)
                 module = ROOT / "third_party" / upstream[blob[1]]
