@@ -94,29 +94,29 @@ def config():
         "epg_hour": "src/scheduler/timer.c@next_epg",
         "epg_minute": "src/scheduler/timer.c@next_epg",
         "epg_retry": "src/scheduler/timer.c@scheduler",
-        "epg_deadline": "src/epg/guide.c@from_days",
-        "epg_days_back": "src/epg/guide.c@from_days",
-        "epg_days_ahead": "src/epg/guide.c@from_days",
+        "epg_deadline": "src/epg/guide.c@calendar",
+        "epg_days_back": "src/epg/guide.c@calendar",
+        "epg_days_ahead": "src/epg/guide.c@calendar",
         "min_channels": "src/channel/catalog.c@build_catalog",
         "min_programmes": "src/epg/guide.c@inspect",
-        "max_failures": "src/epg/guide.c@from_days",
+        "max_failures": "src/epg/guide.c@calendar",
         "fallback_offset": "src/archive/catchup.c@archive_stream_url",
-        "default_duration": "src/playlist/playlist.c@stream_url",
-        "min_duration": "src/playlist/playlist.c@stream_url",
-        "max_duration": "src/playlist/playlist.c@stream_url",
+        "default_duration": "src/archive/catchup.c@archive_stream_url",
+        "min_duration": "src/archive/catchup.c@archive_stream_url",
+        "max_duration": "src/archive/catchup.c@archive_stream_url",
         "utc_offset": "src/config/config.c@configure",
         "log_level": "src/common/common.c@note",
-        "user_id": "src/config/config.c@parse",
-        "stbid": "src/config/config.c@parse",
+        "user_id": "src/archive/auth.c@try_auth_dynamic",
+        "stbid": "src/archive/auth.c@try_auth_dynamic",
         "stbtype": "src/archive/auth.c@try_auth_dynamic",
         "stb_ua": "src/archive/auth.c@stb_ua_header",
-        "mac": "src/config/config.c@parse",
-        "lan_ip": "src/config/config.c@parse",
-        "stb_ip": "src/config/config.c@parse",
-        "easip": "src/config/config.c@parse",
-        "networkid": "src/config/config.c@parse",
-        "serterminalno": "src/config/config.c@parse",
-        "des_key": "src/config/config.c@parse",
+        "mac": "src/archive/auth.c@try_auth_dynamic",
+        "lan_ip": "src/archive/auth.c@try_auth_dynamic",
+        "stb_ip": "src/archive/auth.c@try_auth_dynamic",
+        "easip": "src/archive/auth.c@try_auth_dynamic",
+        "networkid": "src/archive/auth.c@try_auth_dynamic",
+        "serterminalno": "src/archive/auth.c@try_auth_dynamic",
+        "des_key": "src/archive/auth.c@try_auth_dynamic",
     }
     groups = {
         "host4": "家庭网络和播放端口",
@@ -132,15 +132,15 @@ def config():
     roles = {
         "user_id": "区分哪一户开通了电视业务。",
         "stbid": "区分哪一台设备在使用业务。",
-        "stbtype": "取挑战和门户激活请求中的型号原值；不参与加密签名。",
-        "stb_ua": "抓包请求头中的完整 User-Agent，用于平台 HTTP 和 RTSP 请求；不参与加密签名。",
+        "stbtype": "取挑战和门户激活请求中的型号原值。不参与加密签名。",
+        "stb_ua": "抓包请求头中的完整 User-Agent，用于平台 HTTP 和 RTSP 请求。不参与加密签名。",
         "mac": "用来标识设备的网卡。",
         "lan_ip": "设备在家里网络中的地址。",
         "stb_ip": "不参与加密签名。按抓包中登录表单的 StbIP 如实填写。",
         "easip": "不参与加密签名。按抓包中登录请求地址的 easip 如实填写。",
         "networkid": "不参与加密签名。按抓包中登录请求地址的 networkid 如实填写。",
         "serterminalno": "不参与加密签名。按抓包中的 serterminalno 如实填写，示例 105 不应照抄。",
-        "des_key": "用于本次身份核验，应由授权人员保管。",
+        "des_key": "本户业务密码。网关用它算签名，密码本身不拼进签名原文。",
     }
     lines = []
     for file in ("config/defaults.conf", "config/user.conf.example"):
@@ -205,10 +205,12 @@ def config():
                 target = ref(use[1]) if use[0] == "@" else link(*use, use[1])
                 code_link = re.sub(r" · [\w]+ L", " L", target)
                 desc = desc.replace("；", "。").replace("|", "\\|").replace("【", "**").replace("】", "** ")
+                # Bare links in GFM swallow adjacent Chinese punctuation and text.
+                desc = re.sub(r"https?://[^\s，。；]+", r"`\g<0>`", desc)
                 cost = cost.replace("；", "。").replace("|", "\\|")
                 if public:
                     base = f"`{value}`" if value else "留空"
-                    setting = "默认 " + base
+                    setting = "默认 " + base if value else "默认留空"
                     if key in overrides:
                         assert set(overrides[key]) == {"64", "128", "256"}
                         setting = (
@@ -253,7 +255,7 @@ def render(match):
             item = label
             # Whole-file references start at 1. Preserve explicit excerpts.
             if first != "1" or (label, last) in {
-                ("src/platform/stations.inc", "2"), ("src/common/common.c", "6")
+                ("src/platform/stations.inc", "3"), ("src/common/common.c", "9")
             }:
                 item += f"@{first}-{last or first}"
         items.append(ref(item))
@@ -261,17 +263,21 @@ def render(match):
     return "对应代码见 " + " · ".join(items) + "。"
 
 
-def validate(text, count):
-    assert text.count("对应代码见 ") == count and count >= 30
+def validate(text):
     fenced = False
     columns = 0
-    for n, row in enumerate(text.splitlines(), 1):
+    rows = text.splitlines()
+    for n, row in enumerate(rows, 1):
         if row.startswith("```"):
             fenced = not fenced
             continue
         if fenced:
             continue
         if row.startswith("|"):
+            if not columns:
+                assert n < len(rows) and re.fullmatch(
+                    r"\|(?: *:?-+:? *\|)+", rows[n]
+                ), f"请检查第 {n} 行的表头和分隔行"
             size = len(re.split(r"(?<!\\)\|", row))
             assert row.endswith("|") and (not columns or size == columns), n
             columns = size
@@ -350,6 +356,22 @@ def replace_block(text, name, body):
     return before + start + "\n" + body.rstrip() + "\n\n" + end + after
 
 
+def check_inventory(doc):
+    # Git lists each submodule once. Its internal files belong to the upstream project.
+    start, end = "<!-- file-inventory:start -->", "<!-- file-inventory:end -->"
+    assert doc.count(start) == doc.count(end) == 1
+    inventory = doc.split(start, 1)[1].split(end, 1)[0]
+    body, sep, _ = inventory.partition("### 成品目录与内存档")
+    assert sep, "找不到成品目录与内存档"
+    paths = [p.rstrip("/") for p in re.findall(r"^\| `([^`]+)`", body, re.M)]
+    tracked = set(subprocess.check_output(
+        ["git", "ls-files", "-z"], cwd=ROOT, text=True
+    ).rstrip("\0").split("\0"))
+    assert len(paths) == len(set(paths)), "文件清单有重复项"
+    assert tracked == set(paths), f"请核对技术文档的文件清单 {sorted(tracked ^ set(paths))}"
+    return len(paths)
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--check", action="store_true")
@@ -360,19 +382,18 @@ def main():
     assert tables == 1, "missing or duplicated configuration tables"
     example = (ROOT / "config/user.conf.example").read_text().rstrip()
     new = replace_block(new, "user-example", f"```ini\n{example}\n```")
-    validate(new, count)
-    inventory = new.split("<!-- file-inventory:start -->\n", 1)[1].split(
-        "<!-- file-inventory:end -->", 1
-    )[0].strip()
+    assert new.count("对应代码见 ") == count and count >= 30
+    files = check_inventory(new)
     readme = README.read_text()
-    updated_readme = replace_block(readme, "file-inventory", inventory)
-    links = validate_links({DOC: new, README: updated_readme})
-    for path, current, updated in ((DOC, old, new), (README, readme, updated_readme)):
-        if updated != current:
-            if args.check:
-                raise SystemExit(f"{path.name} 已过期，请执行 python3 tools/docs.py")
-            path.write_text(updated)
-    print(f"PASS: {count} generated sections, {links} checked links in README and technical guide")
+    documents = {DOC: new, README: readme}
+    for content in documents.values():
+        validate(content)
+    links = validate_links(documents)
+    if new != old:
+        if args.check:
+            raise SystemExit(f"{DOC.name} 已过期，请执行 python3 tools/docs.py")
+        DOC.write_text(new)
+    print(f"PASS: {count} source sections, {files} tracked files, {links} links in README and technical guide")
 
 
 if __name__ == "__main__":
