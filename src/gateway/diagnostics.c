@@ -198,15 +198,30 @@ void dashboard(int fd) {
       "th,small{color:#576b79}b{color:#006d66}ul{list-style:none;display:grid;"
       "grid-template-columns:repeat(auto-fit,minmax(165px,1fr));gap:10px;"
       "padding:0 16px}"
-      "li b{float:right;margin-right:12px}</style><h1>IPTV Gateway · "
+      "li b{float:right;margin-right:12px}"
+      ".auth-error{background:#fff0e8;color:#8a341a;padding:12px 16px;"
+      "margin:16px 0;border-radius:8px}</style><h1>IPTV Gateway · "
       "播放诊断</h1>",
       f);
+  const char *message = auth_error_message(&h);
   fprintf(f,
           "运行 %ld 分钟　鉴权 <b>%s</b>　心跳 %d　媒体 %s　频道 %d　回看 %d　"
           "播放 %d / %d <br><small>每 5 秒刷新 · 仅本机可见</small>",
-          (long)(time(NULL) - h.started) / 60, h.auth_ready ? "正常" : "等待",
+          (long)(time(NULL) - h.started) / 60,
+          h.auth_ready ? "正常" : *message ? "失败" : "等待",
           h.auth_checks, h.media_up ? "正常" : "离线", h.channels, archive,
           h.active, cfg.clients);
+  if (*message) {
+    char escaped[6 * sizeof h.auth_error_tip];
+    xml_escape(message, escaped, sizeof escaped);
+    fprintf(f, "<p class=auth-error>%s　%s",
+            h.auth_ready ? "会话续期失败，当前会话仍可用" : "鉴权失败", escaped);
+    if (*h.auth_error_code)
+      fprintf(f, "（平台错误码 %s）", h.auth_error_code);
+    if (!strcmp(h.auth_error_code, "70116206"))
+      fputs("<br>请核对 user.conf 中的 user_id 和 des_key。", f);
+    fputs("</p>", f);
+  }
   for (int past = 0; past < 2; past++) {
     fprintf(
         f,

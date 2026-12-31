@@ -103,6 +103,7 @@ typedef struct {
   int active_uhd;
   int source_busy, epg_busy, media_up, image_count, image_bytes;
   int auth_state, auth_ready, auth_since, auth_checks;
+  char auth_error_code[17], auth_error_tip[256];
   int v6_listening;
   uint64_t guide_revision;
   uint32_t guide_crc;

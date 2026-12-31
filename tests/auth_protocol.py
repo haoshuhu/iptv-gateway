@@ -15,7 +15,7 @@ import time
 from datetime import date, timedelta
 from contextlib import contextmanager
 from pathlib import Path
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, quote, urlsplit
 
 from forward import LoopbackServer
 from integration import configure, get, port, wait_for
@@ -127,6 +127,9 @@ class Portal(http.server.BaseHTTPRequestHandler):
         if path.endswith("/auth.jsp"):
             self.server.auth_calls += 1
             self.server.auth_ua = self.headers.get("User-Agent")
+            if getattr(self.server, "auth_error", None):
+                self._send(self.server.auth_error, cookie=SID)
+                return
             self._send(
                 b"UserID=000000000000&amp;AuthFinish "
                 b"<script>jsSetConfig('UserToken','FAKE-TOKEN');</script>"
@@ -319,10 +322,12 @@ def main():
             assert srv.login_forms["stbtype"] == [PROFILE["stbtype"]]
             m3u = get("127.0.0.1", v4, "/playlist.m3u")
             assert b"catchup=\"append\"" in m3u and b"catchup-source" in m3u
-            # A listener exists only after authentication, and a new token is
+            # Player listeners exist only after authentication, and a new token is
             # not needed in a log, health object or playlist.
             status_log = status()
             assert status_log["auth_ready"] is True
+            assert status_log["auth_error_code"] == ""
+            assert status_log["diagnostics_url"] == f"http://127.0.0.1:{v4}/diagnostics"
             logs = (root / "service.log").read_text()
             body = json.dumps(status_log)
             for value in PROFILE.values():
@@ -330,12 +335,50 @@ def main():
             assert SID not in logs and SID not in body
             assert "FAKE-TOKEN" not in logs
             print("PASS: local challenge login, independent renewal and no value disclosure")
+        # The real operator returns HTTP 200 with a JavaScript redirect and
+        # GBK percent-encoded tips. Never forward its query or HTML to users.
+        for code, tip, expected in [
+            ("70116206", quote("您的用户帐号或密码不正确", encoding="gbk"), "您的用户帐号或密码不正确"),
+            ("99999999", quote('模拟提示 "A" & <B>'), '模拟提示 "A" & <B>'),
+            ("99999998", "%0A" + PROFILE["user_id"], "平台拒绝登录"),
+            ("99999997", PROFILE["des_key"], "平台拒绝登录"),
+            ("70116206<script>", "invalid", "鉴权未通过"),
+        ]:
+            srv.auth_error = (
+                f'<script>window.location="/iptvepg/initframe/epg/qrcodeerror.jsp?errorcode={code}'
+                f'&stbtype=" + getStbType() + "&userid={PROFILE["user_id"]}" '
+                f'+ "&tips={tip}&nextpage=FAKE-TOKEN";</script>'
+            ).encode()
+            with gateway(exe, root, env):
+                wait_for(lambda: status().get("auth") == "rejected")
+                data = status()
+                assert data["auth_error_code"] == (code if code.isdigit() else "")
+                assert expected in data["auth_error_message"]
+                url = urlsplit(data["diagnostics_url"])
+                assert url.hostname == "127.0.0.1" and url.port not in (v4, v6)
+                page = get(url.hostname, url.port, url.path).decode()
+                if code == "99999999":
+                    assert "模拟提示 &quot;A&quot; &amp; &lt;B&gt;" in page
+                else:
+                    assert expected in page
+                assert (code in page) == code.isdigit()
+                if code == "70116206":
+                    assert "user_id" in page and "des_key" in page
+                get(url.hostname, url.port, "/playlist.m3u", expect=403)
+                logs = (root / "service.log").read_text()
+                if code.isdigit() and expected != "平台拒绝登录":
+                    assert f"errorcode={code} {expected}" in logs
+                for secret in (PROFILE["user_id"], PROFILE["des_key"], SID, "FAKE-TOKEN"):
+                    assert secret not in logs + page + json.dumps(data)
+        srv.auth_error = None
+        print("PASS: login error code, safe diagnostics and closed player routes")
         for replies in ([b"[]", b"{}"], [b"SessionExpired"]):
             srv.login_replies = list(replies)
             before = srv.tvod_calls
             with gateway(exe, root, env):
                 wait_for(lambda: status().get("auth") == "rejected", 5)
                 assert not status()["auth_ready"] and not srv.login_replies
+                assert status()["auth_error_code"] == ""
                 assert srv.tvod_calls == before + len(replies)
         print("PASS: bounded retry for empty samples, no retry for expired sessions")
         # With a long normal check interval, an external invalidation during a

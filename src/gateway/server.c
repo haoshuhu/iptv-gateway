@@ -8,6 +8,7 @@ typedef struct {
   uint32_t ip;
 } Client;
 static int connections;
+static int diagnostics_port;
 // Availability of an advertised entry does not establish playback rights.
 static const char *source_archive_status(const Health *h) {
 #ifndef GW_TEST_FEED
@@ -38,7 +39,21 @@ static void health(int fd, bool http) {
     h.catchup = archive_flags(list, flags);
     catalog_release(list);
   }
-  char b[1200], host[320];
+  char b[1880], host[320], local[704] = "";
+  if (!http) {
+    // The platform's text is private to the local control socket and dashboard.
+    char message[2 * sizeof h.auth_error_tip], *out = message;
+    for (const char *p = auth_error_message(&h); *p; p++) {
+      if (*p == '"' || *p == '\\')
+        *out++ = '\\';
+      *out++ = *p;
+    }
+    *out = 0;
+    fmt(local, sizeof local,
+        ",\"auth_error_code\":\"%s\",\"auth_error_message\":\"%s\","
+        "\"diagnostics_url\":\"http://127.0.0.1:%d/diagnostics\"",
+        h.auth_error_code, message, diagnostics_port);
+  }
   time_t now = time(NULL);
   int n = fmt(
       b, sizeof b,
@@ -51,7 +66,7 @@ static void health(int fd, bool http) {
       "ld,\"uptime\":%ld,\"v6_ready\":%s,\"archive_status\":\"%s\","
       "\"auth\":\"%s\",\"auth_ready\":%s,\"auth_age\":%d,\"epg_heartbeats\":%d,"
       "\"epg_missing\":%d,\"epg_future_empty\":%d,\"epg_reused\":%d,"
-      "\"epg_fallback\":%d,\"epg_requests\":%d,\"epg_retries\":%d}\n",
+      "\"epg_fallback\":%d,\"epg_requests\":%d,\"epg_retries\":%d%s}\n",
       h.channels && h.media_up && h.programmes && h.auth_ready ? "true"
                                                                : "false",
       h.channels, h.catchup, h.logos, h.image_count, h.image_bytes,
@@ -64,7 +79,7 @@ static void health(int fd, bool http) {
       h.auth_ready ? "true" : "false",
       h.auth_since ? (int)(now - h.auth_since) : -1, h.auth_checks,
       report.missing, report.future, report.reused, report.fallback,
-      report.requests, report.retries);
+      report.requests, report.retries, local);
   if (http)
     response(fd, 200, "application/json", b, n);
   else
@@ -87,7 +102,7 @@ static bool local_host(const char *headers) {
   return !strncmp(host, "\r\n", 2);
 }
 
-static void handle(int fd, bool v6, uint32_t peer) {
+static void handle(int fd, bool v6, uint32_t peer, bool diagnostics_only) {
   char buf[8192];
   size_t used = 0;
   while (used < sizeof buf - 1) {
@@ -119,6 +134,10 @@ static void handle(int fd, bool v6, uint32_t peer) {
       dashboard(fd);
     else
       error_response(fd, 403);
+    return;
+  }
+  if (diagnostics_only) {
+    error_response(fd, 403);
     return;
   }
   bool only6 = !strcmp(path, "/tv6") || !strcmp(path, "/playlist-v6.m3u");
@@ -204,14 +223,14 @@ static void handle(int fd, bool v6, uint32_t peer) {
 static void *client_thread(void *arg) {
   Client c = *(Client *)arg;
   free(arg);
-  handle(c.fd, c.v6, c.ip);
+  handle(c.fd, c.v6, c.ip, false);
   close(c.fd);
   pthread_mutex_lock(&mu);
   connections--;
   pthread_mutex_unlock(&mu);
   return NULL;
 }
-static int listener(bool six) {
+static int listener(bool six, bool diagnostics_only) {
 #ifdef GW_TEST_AUTH
   if (six && getenv("GW_TEST_NO_IPV6"))
     return -1;
@@ -234,10 +253,18 @@ static int listener(bool six) {
     rc = bind(fd, (struct sockaddr *)&a, sizeof a);
   } else {
     struct sockaddr_in a = {.sin_family = AF_INET,
-                            .sin_port = htons(cfg.port4)};
-    if (!strncmp(cfg.host4, "127.", 4))
+                            .sin_port = htons(diagnostics_only ? 0 : cfg.port4)};
+    if (diagnostics_only || !strncmp(cfg.host4, "127.", 4))
       a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
     rc = bind(fd, (struct sockaddr *)&a, sizeof a);
+    if (!rc && diagnostics_only) {
+      socklen_t len = sizeof a;
+      rc = getsockname(fd, (struct sockaddr *)&a, &len);
+      if (!rc && (ntohs(a.sin_port) == cfg.port4 || ntohs(a.sin_port) == cfg.port6))
+        rc = -1;
+      if (!rc)
+        diagnostics_port = ntohs(a.sin_port);
+    }
   }
   if (rc || listen(fd, 128)) {
     close(fd);
@@ -299,23 +326,41 @@ int control_request(const char *cmd) {
   return n > 0 ? 0 : -1;
 }
 static int wait_for_auth(int control_fd) {
-  // The local control socket may report status while the operator login is
-  // pending.  The two player-facing listeners are deliberately absent until
-  // the first challenge exchange has succeeded.
+  // Keep both player ports closed until login succeeds. Only local status
+  // reports the temporary loopback address for the diagnostics page.
+  int diag = listener(false, true);
+  struct pollfd p[] = {{control_fd, POLLIN, 0}, {diag, POLLIN, 0}};
+  int result = 0;
   while (!stopping && !auth_ready()) {
-    struct pollfd p = {control_fd, POLLIN, 0};
-    int rc = poll(&p, 1, 400);
-    if (rc < 0 && errno != EINTR)
-      return -1;
-    if (rc > 0 && (p.revents & POLLIN)) {
+    int rc = poll(p, 2, 400);
+    if (rc < 0 && errno != EINTR) {
+      result = -1;
+      break;
+    }
+    if (rc <= 0)
+      continue;
+    if (p[0].revents & POLLIN) {
       int fd = accept(control_fd, NULL, NULL);
       if (fd >= 0) {
         control(fd);
         close(fd);
       }
     }
+    if (p[1].revents & POLLIN) {
+      int fd = accept(diag, NULL, NULL);
+      if (fd >= 0) {
+        struct timeval timeout = {.tv_sec = 1};
+        setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof timeout);
+        setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof timeout);
+        handle(fd, false, INADDR_LOOPBACK, true);
+        close(fd);
+      }
+    }
   }
-  return stopping ? -1 : 0;
+  if (diag >= 0)
+    close(diag);
+  diagnostics_port = 0;
+  return stopping ? -1 : result;
 }
 
 int serve(void) {
@@ -338,7 +383,7 @@ int serve(void) {
     close(lf);
     return 0;
   }
-  int l4 = listener(false), l6 = listener(true);
+  int l4 = listener(false, false), l6 = listener(true, false);
   if (l4 < 0) {
     if (l6 >= 0)
       close(l6);
@@ -350,6 +395,7 @@ int serve(void) {
   }
   // IPv6 is optional: an IPv4-only network or kernel must not stop the gateway.
   pthread_mutex_lock(&mu);
+  diagnostics_port = cfg.port4;
   state.v6_listening = l6 >= 0;
   pthread_mutex_unlock(&mu);
   struct pollfd fds[3] = {{l4, POLLIN, 0}, {l6, POLLIN, 0}, {ctl, POLLIN, 0}};

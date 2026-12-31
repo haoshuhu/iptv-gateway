@@ -5,6 +5,7 @@
 #include "archive/catchup.h"
 #include "epg/parser.h"
 #include <syslog.h>
+#include <iconv.h>
 
 #define SID_LEN 32
 #define MAX_BODY (256 * 1024)
@@ -854,7 +855,75 @@ static int finish_login(const char *first_url, const char *first_body,
     return 0;
 }
 
-static int try_auth_dynamic(char *sid, size_t scap, time_t *sample)
+typedef struct {
+    char code[17], tip[256];
+} LoginError;
+
+static bool convert_tip(char *bytes, size_t len, const char *encoding, LoginError *error)
+{
+    iconv_t cd = iconv_open("UTF-8", encoding);
+    if (cd == (iconv_t)-1)
+        return false;
+    char *out = error->tip;
+    size_t left = sizeof error->tip - 1;
+    size_t rc = iconv(cd, &bytes, &len, &out, &left);
+    iconv_close(cd);
+    if (rc != 0 || len)
+        return false;
+    *out = 0;
+    return true;
+}
+
+// The operator builds a JavaScript URL in fragments. Read only the literal
+// tips parameter, without evaluating the script or copying its other fields.
+static void extract_tip(const char *p, LoginError *error)
+{
+    char bytes[sizeof error->tip];
+    size_t len = 0;
+    while (*p && !strchr("&'\"", *p)) {
+        if (len == sizeof bytes)
+            return;
+        unsigned char c = *p++;
+        if (c == '%') {
+            if (!isxdigit((unsigned char)p[0]) || !isxdigit((unsigned char)p[1]))
+                return;
+            c = (hexval(p[0]) << 4) | hexval(p[1]);
+            p += 2;
+        } else if (c == '+') {
+            c = ' ';
+        }
+        if (c < 0x20 || c == 0x7f)
+            return;
+        bytes[len++] = c;
+    }
+    if (!len || !*p)
+        return;
+    if (!convert_tip(bytes, len, "UTF-8", error) &&
+        !convert_tip(bytes, len, "GB18030", error))
+        error->tip[0] = 0;
+    if (strstr(error->tip, cfg.user_id) || strstr(error->tip, cfg.des_key) ||
+        strstr(error->tip, cfg.stbid) || strstr(error->tip, cfg.access_token))
+        error->tip[0] = 0;
+}
+
+static void extract_login_error(const char *body, LoginError *error)
+{
+    const char *prefix = "qrcodeerror.jsp?errorcode=";
+    const char *p = strstr(body, prefix);
+    if (!p)
+        return;
+    p += strlen(prefix);
+    size_t len = strspn(p, "0123456789");
+    if (!len || len >= sizeof error->code || !p[len] || !strchr("&'\"", p[len]))
+        return;
+    memcpy(error->code, p, len);
+    error->code[len] = 0;
+    const char *tips = strstr(p + len, "&tips=");
+    if (tips)
+        extract_tip(tips + 6, error);
+}
+
+static int try_auth_dynamic(char *sid, size_t scap, time_t *sample, LoginError *error)
 {
     last_net_error = 0;
     char ue_uid[384], ue_stb[384], ue_type[384];
@@ -925,7 +994,15 @@ static int try_auth_dynamic(char *sid, size_t scap, time_t *sample)
         return -1;
     }
     if (ar.status != 200 || !strstr(ar.body, "AuthFinish")) {
-        note("operator login: missing authentication confirmation");
+        extract_login_error(ar.body, error);
+        if (*error->code) {
+            char event[320];
+            snprintf(event, sizeof event, "operator login: errorcode=%s %s",
+                     error->code, error->tip);
+            note(event);
+        } else {
+            note("operator login: missing authentication confirmation");
+        }
         resp_free(&ar);
         return -1;
     }
@@ -953,6 +1030,7 @@ static pthread_t auth_thread;
 static int thread_started;
 static _Atomic int auth_stopping;
 static int auth_state = AUTH_STARTING;
+static LoginError login_error;
 static unsigned long auth_generation, session_version;
 static int ever_ready;
 static char active_sid[SID_LEN + 1];
@@ -1003,6 +1081,7 @@ static void store_sid(const char *sid, time_t sample)
     sid_at = time(NULL);
     replay_sample = sample;
     auth_state = AUTH_READY;
+    login_error = (LoginError){0};
     session_version++;
     ever_ready = 1;
     checks_done = 0;
@@ -1015,7 +1094,7 @@ static void store_sid(const char *sid, time_t sample)
     pthread_mutex_unlock(&auth_mu);
 }
 
-static void drop_sid(int st)
+static void drop_sid(int st, LoginError error)
 {
     pthread_mutex_lock(&auth_mu);
     volatile char *p = active_sid;
@@ -1023,12 +1102,13 @@ static void drop_sid(int st)
         p[i] = 0;
     sid_at = 0;
     auth_state = st;
-    pthread_mutex_unlock(&auth_mu);
+    login_error = error;
     pthread_mutex_lock(&mu);
     state.auth_state = st;
     state.auth_ready = 0;
     state.auth_since = (int)time(NULL);
     pthread_mutex_unlock(&mu);
+    pthread_mutex_unlock(&auth_mu);
 }
 
 static int login_attempt(void)
@@ -1037,14 +1117,15 @@ static int login_attempt(void)
     memset(candidate, 0, sizeof candidate);
     set_auth_state(AUTH_AUTHENTICATING);
     time_t sample;
-    int rc = try_auth_dynamic(candidate, sizeof candidate, &sample);
+    LoginError error = {0};
+    int rc = try_auth_dynamic(candidate, sizeof candidate, &sample, &error);
     if (rc == 0) {
         store_sid(candidate, sample);
         memset(candidate, 0, sizeof candidate);
         return 0;
     }
     int net = last_net_error;
-    drop_sid(net ? AUTH_NET_ERROR : AUTH_REJECTED);
+    drop_sid(net ? AUTH_NET_ERROR : AUTH_REJECTED, error);
     memset(candidate, 0, sizeof candidate);
     return net ? -1 : -2;
 }
@@ -1071,7 +1152,7 @@ static void *auth_worker(void *arg)
     (void)arg;
 #ifdef GW_TEST_AUTH
     if (test_fail_mode) {
-        drop_sid(test_fail_mode == 1 ? AUTH_NET_ERROR : AUTH_REJECTED);
+        drop_sid(test_fail_mode == 1 ? AUTH_NET_ERROR : AUTH_REJECTED, (LoginError){0});
         for (;;) {
             usleep(200000);
             if (stopping || auth_stopping)
@@ -1117,13 +1198,18 @@ static void *auth_worker(void *arg)
         if (now >= rotate_due) {
             char candidate[SID_LEN + 1] = {0};
             time_t sample;
-            int rc = try_auth_dynamic(candidate, sizeof candidate, &sample);
+            LoginError error = {0};
+            int rc = try_auth_dynamic(candidate, sizeof candidate, &sample, &error);
             if (rc == 0 && sid_ok(candidate)) {
                 store_sid(candidate, sample);
                 note("operator authentication renewed");
                 heartbeat_due = time(NULL) + auth_check_secs;
                 rotate_due = time(NULL) + auth_rotate_secs;
             } else {
+                pthread_mutex_lock(&auth_mu);
+                if (auth_generation == generation)
+                    login_error = error;
+                pthread_mutex_unlock(&auth_mu);
                 note(last_net_error ? "operator session renewal network error, keeping current"
                                     : "operator session renewal rejected, keeping current");
                 rotate_due = time(NULL) + (last_net_error ? cfg.net_retry : cfg.operator_retry);
@@ -1297,13 +1383,26 @@ const char *auth_state_name(int state)
 
 void auth_health(Health *h)
 {
-    int st, ready, ever;
-    auth_snapshot(&st, &ready, &ever);
-    h->auth_state = st;
-    h->auth_ready = ready;
     pthread_mutex_lock(&auth_mu);
-    h->auth_checks = ready ? checks_done : 0;
+    h->auth_state = auth_state;
+    h->auth_ready = auth_state == AUTH_READY && sid_ok(active_sid);
+    h->auth_checks = h->auth_ready ? checks_done : 0;
+    memcpy(h->auth_error_code, login_error.code, sizeof h->auth_error_code);
+    memcpy(h->auth_error_tip, login_error.tip, sizeof h->auth_error_tip);
     pthread_mutex_unlock(&auth_mu);
+}
+
+const char *auth_error_message(const Health *h)
+{
+    if (*h->auth_error_tip)
+        return h->auth_error_tip;
+    if (*h->auth_error_code)
+        return "平台拒绝登录";
+    if (h->auth_state == AUTH_NET_ERROR)
+        return "鉴权请求网络异常，请检查 IPTV 专网连接";
+    if (h->auth_state == AUTH_REJECTED)
+        return "鉴权未通过，请查看日志确认失败步骤";
+    return "";
 }
 
 /* Fetch a platform path with the current operator session.  The session is

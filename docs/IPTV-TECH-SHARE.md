@@ -139,7 +139,7 @@
 
 播放器只看到两个网络入口，分别给 IPv4 和 IPv6 使用。即便电视用 IPv6 连进来，网关接收直播的一侧仍可以是 IPv4。测试报告中的“双栈”指播放器到网关的这段路。
 
-对应代码见 [media.c · start_media L11–41](../src/stream/media.c#L11-L41) · [server.c · listener L214–247](../src/gateway/server.c#L214-L247) · [server.c · control L248–263](../src/gateway/server.c#L248-L263) · [transport.c · open_source L78–209](../src/stream/transport.c#L78-L209)。
+对应代码见 [media.c · start_media L11–41](../src/stream/media.c#L11-L41) · [server.c · listener L233–274](../src/gateway/server.c#L233-L274) · [server.c · control L275–290](../src/gateway/server.c#L275-L290) · [transport.c · open_source L78–209](../src/stream/transport.c#L78-L209)。
 
 #### 为什么有的资料写在程序里，有的要留在家里？
 
@@ -190,7 +190,7 @@ GetAuthInfo('@@00000002<时间戳><序列>')
 
 > **这一步在干嘛**：平台说"证明你是机顶盒，先算个签名给我看"。
 
-对应代码见 [auth.c · try_auth_dynamic L857–946](../src/archive/auth.c#L857-L946)。
+对应代码见 [auth.c · try_auth_dynamic L926–1023](../src/archive/auth.c#L926-L1023)。
 
 #### 3.2 第二步，本地计算"签名"（Authenticator）—— 核心加密
 
@@ -338,7 +338,7 @@ des_key=13572468
 
 > **这一步在干嘛**：机顶盒本地把"挑战 + 自己的身份 + 密码"用 DES 加密成签名。平台收到后用同样规则验算，对得上就认你是正版机顶盒。**密码就是密钥**，所以这套东西不能外泄。
 
-对应代码见 [auth.c · try_auth_dynamic L857–946](../src/archive/auth.c#L857-L946)。
+对应代码见 [auth.c · try_auth_dynamic L926–1023](../src/archive/auth.c#L926-L1023)。
 
 ##### 3.2.1 怎么从抓包拿到密钥？（先纠正一个常见误解）
 
@@ -423,7 +423,7 @@ X-Frame-SessionID: 0123456789ABCDEF0123456789ABCDEF
 >
 > **安全观察**：该平台对挑战新鲜度的校验较宽松（实测同一份旧 `Authenticator` 在有效期内可重复使用）。这是平台侧的一个安全弱点，也说明**业务密码属于敏感信息、每户应保持独立**。本文仅作技术记录，不提供利用方法。
 
-对应代码见 [auth.c · try_auth_dynamic L857–946](../src/archive/auth.c#L857-L946)。
+对应代码见 [auth.c · try_auth_dynamic L926–1023](../src/archive/auth.c#L926-L1023)。
 
 #### 3.4 第四步，完成登录链（拿 EPG 会话）
 
@@ -441,7 +441,11 @@ X-Frame-SessionID: 0123456789ABCDEF0123456789ABCDEF
 
 > **这一步在干嘛**：会员卡只是"身份"，还要在 EPG 系统里"激活"一下，回看接口才认。第 5 步 `funcportalauth.jsp` 是关键，漏了它 TVOD 会返回 200 但空内容。
 
-对应代码见 [auth.c · finish_login L747–855](../src/archive/auth.c#L747-L855)。
+对应代码见 [auth.c · finish_login L748–856](../src/archive/auth.c#L748-L856)。
+
+**怎样查看登录失败的原因？** 在网关上执行 `iptv-gateway status`，打开输出里的 `diagnostics_url`。首次鉴权成功前，诊断页使用临时的本机端口。成功后重新查询地址，就能用 `port4` 访问。
+
+平台返回 `qrcodeerror.jsp` 跳转时，网关读取 `errorcode` 和 `tips`，把错误码和解码后的原提示显示在诊断页、日志和本机 `status` 中。天津联通中兴平台实测，填错密钥时返回 `70116206` 和“您的用户帐号或密码不正确”。看到这条提示，先核对 `user_id` 和 `des_key`。
 
 #### 3.5 会话（JSESSIONID）能活多久？怎么续？
 
@@ -455,15 +459,15 @@ JSESSIONID 像平台发给终端的临时通行证，不需要用户抄进配置
 
 网关只在平台回复 HTTP 200 且正文为空、`[]` 或 `{}` 时，才会向前多查一次。拿到有效的回看地址才会开放服务。两天都空、通行证失效、请求出错时都不会把登录标为成功。日志里的 `replay probe failed` 表示最后一步回看校验没通过，仅凭 `rejected` 无法认定密码错误。检查日志时无需贴出账号或通行证。
 
-对应代码见 [auth.c · tvod_probe L683–730](../src/archive/auth.c#L683-L730) · [auth.c · tvod_check L732–745](../src/archive/auth.c#L732-L745) · [catchup.c · archive_probe_window L56–64](../src/archive/catchup.c#L56-L64) · [auth.c · auth_replay_sample L1228–1234](../src/archive/auth.c#L1228-L1234)。
+对应代码见 [auth.c · tvod_probe L684–731](../src/archive/auth.c#L684-L731) · [auth.c · tvod_check L733–746](../src/archive/auth.c#L733-L746) · [catchup.c · archive_probe_window L56–64](../src/archive/catchup.c#L56-L64) · [auth.c · auth_replay_sample L1314–1320](../src/archive/auth.c#L1314-L1320)。
 
 **为什么直播能看，回看却会消失？** 直播可直接收组播，回看要向平台取播放地址。通行证失效时，网关暂时隐藏回看入口。检查 `/health` 时要一起看 `auth`、`catchup` 和 `archive_status`。登录恢复为 `ready` 后，还要确认回看数量已经恢复，并实际播放一段。15 分钟是网关的报到间隔。心跳成功只能说明平台接受了这次报到，平台是否延长有效期、延长多久仍未确定。
 
 **多路录制时怎么办？** 两个请求拿同一张通行证出发。第一个发现过期，通知后台换证。第二个即使晚到，也只能报告出发时那张证失效，不能作废刚换到的新证。遇到过期的请求本身可能返回 503，登录恢复后需要重试。如果正在整理回看目录，换证成功后会尽快重扫一次，连续遭拒再按 `operator_retry` 等待。
 
-对应代码见 [auth.c · epg_heartbeat L1054–1067](../src/archive/auth.c#L1054-L1067) · [auth.c · auth_wait L968–984](../src/archive/auth.c#L968-L984) · [auth.c · auth_invalidate L1248–1271](../src/archive/auth.c#L1248-L1271) · [auth.c · tvod_check L732–745](../src/archive/auth.c#L732-L745) · [catchup.c · archive_worker L211–261](../src/archive/catchup.c#L211-L261)。
+对应代码见 [auth.c · epg_heartbeat L1135–1148](../src/archive/auth.c#L1135-L1148) · [auth.c · auth_wait L1046–1062](../src/archive/auth.c#L1046-L1062) · [auth.c · auth_invalidate L1334–1357](../src/archive/auth.c#L1334-L1357) · [auth.c · tvod_check L733–746](../src/archive/auth.c#L733-L746) · [catchup.c · archive_worker L211–261](../src/archive/catchup.c#L211-L261)。
 
-对应代码见 [auth.c · auth_worker L1069–1152](../src/archive/auth.c#L1069-L1152) · [auth.c · auth_start L1154–1183](../src/archive/auth.c#L1154-L1183) · [auth.c · auth_health L1298–1307](../src/archive/auth.c#L1298-L1307) · [server.c · wait_for_auth L301–319](../src/gateway/server.c#L301-L319)。
+对应代码见 [auth.c · auth_worker L1150–1238](../src/archive/auth.c#L1150-L1238) · [auth.c · auth_start L1240–1269](../src/archive/auth.c#L1240-L1269) · [auth.c · auth_health L1384–1393](../src/archive/auth.c#L1384-L1393) · [server.c · wait_for_auth L328–364](../src/gateway/server.c#L328-L364)。
 
 #### 3.6 用户到底要填哪些资料？这些资料在哪一步使用？
 
@@ -507,7 +511,7 @@ JSESSIONID 像平台发给终端的临时通行证，不需要用户抄进配置
 
 排查时临时设 `log_level=3`，看 `replay` 事件的频道、起止时间、取址结果 `fresh` 和来源 `source`。来源 `primary` 表示本次取址，`archive` 表示复用缓存，`none` 表示拒绝。结果 1 表示取到地址，0 表示空结果，-1 表示请求失败，-2 表示会话不可用，-3 表示响应或地址格式校验失败。事件只记录这些字段。排查后恢复原日志级别。
 
-对应代码见 [catchup.c · valid_replay L78–86](../src/archive/catchup.c#L78-L86) · [catchup.c · resolve_replay L90–123](../src/archive/catchup.c#L90-L123) · [catchup.c · collect L138–209](../src/archive/catchup.c#L138-L209) · [catchup.c · find_url L125–136](../src/archive/catchup.c#L125-L136) · [catchup.c · archive_stream_url L366–413](../src/archive/catchup.c#L366-L413) · [auth_protocol.py · replay_primary L170–243](../tests/auth_protocol.py#L170-L243)。
+对应代码见 [catchup.c · valid_replay L78–86](../src/archive/catchup.c#L78-L86) · [catchup.c · resolve_replay L90–123](../src/archive/catchup.c#L90-L123) · [catchup.c · collect L138–209](../src/archive/catchup.c#L138-L209) · [catchup.c · find_url L125–136](../src/archive/catchup.c#L125-L136) · [catchup.c · archive_stream_url L366–413](../src/archive/catchup.c#L366-L413) · [auth_protocol.py · replay_primary L173–246](../tests/auth_protocol.py#L173-L246)。
 
 ##### easip 和 networkid 是谁先发的？
 
@@ -517,7 +521,7 @@ JSESSIONID 像平台发给终端的临时通行证，不需要用户抄进配置
 
 六项不参与签名的资料仍是登录和播放所需的信息。它们像信封上的投递信息，不在封签里，却不能省略。stb_ip 不是 lan_ip 的另一个名字，serterminalno、easip 和 networkid 也不是同一个参数；型号与 UA 不能互相代替。
 
-对应代码见 [auth.c · try_auth_dynamic L857–946](../src/archive/auth.c#L857-L946) · [auth.c · finish_login L747–855](../src/archive/auth.c#L747-L855)。
+对应代码见 [auth.c · try_auth_dynamic L926–1023](../src/archive/auth.c#L926-L1023) · [auth.c · finish_login L748–856](../src/archive/auth.c#L748-L856)。
 
 对应代码见 [config.c · parse L122–234](../src/config/config.c#L122-L234)。
 
@@ -535,7 +539,7 @@ JSESSIONID 像平台发给终端的临时通行证，不需要用户抄进配置
 
 用户只选择频道，没有指定过去的时间，网关按内置对照表找直播源。组播经 `rtp2httpd` 接收，网关按块把视频送到电视。视频源的组播收流方式与播放器入口的访问检查各有分工。当前程序首次启动仍会等待平台认证，播放入口的令牌与来源检查也继续生效。
 
-对应代码见 [tianjin.c · platform_catalog L179–223](../src/platform/tianjin.c#L179-L223) · [server.c · handle L90–203](../src/gateway/server.c#L90-L203) · [access.c · allowed L27–40](../src/auth/access.c#L27-L40)。
+对应代码见 [tianjin.c · platform_catalog L179–223](../src/platform/tianjin.c#L179-L223) · [server.c · handle L105–222](../src/gateway/server.c#L105-L222) · [access.c · allowed L27–40](../src/auth/access.c#L27-L40)。
 
 #### 4.3 遥控器按的是 001，程序怎么去找 301？
 
@@ -581,7 +585,7 @@ http://127.0.0.1:31090/tv?ch=301
 
 `clients` 限制同时播放路数。达到上限时新请求会收到 503。节目表、台标和健康检查共用额外的连接余量。媒体进程异常退出时主程序会尝试重新启动，受影响的电视可能需要重新选台。
 
-对应代码见 [server.c · handle L90–203](../src/gateway/server.c#L90-L203) · [transport.c · relay L338–434](../src/stream/transport.c#L338-L434) · [media.c · monitor_media L42–57](../src/stream/media.c#L42-L57)。
+对应代码见 [server.c · handle L105–222](../src/gateway/server.c#L105-L222) · [transport.c · relay L338–434](../src/stream/transport.c#L338-L434) · [media.c · monitor_media L42–57](../src/stream/media.c#L42-L57)。
 
 #### 4.6 要看昨晚的新闻，电视还得多说哪两句话？
 
@@ -668,7 +672,7 @@ IPv4 和 IPv6 分开保存，避免把附有令牌的外网台标链接交给内
 
 节目单只有能放进缓存的 gzip 响应支持这项检查。每份缓存增加 48 字节，生成时计算一次标记。浏览器或播放器可以私有保存这份响应，每次复用前都要向网关确认。外网节目单含有带令牌的台标链接，应按私有数据保管。原始 XML 和超限的流式响应继续逐次发送。
 
-对应代码见 [common.c · matches_etag L113–143](../src/common/common.c#L113-L143) · [common.c · cached_response L145–161](../src/common/common.c#L145-L161) · [server.c · handle L90–203](../src/gateway/server.c#L90-L203) · [guide.c · guide_get L569–676](../src/epg/guide.c#L569-L676) · [guide.c · emit L482–491](../src/epg/guide.c#L482-L491) · [guide.c · render_guide L492–567](../src/epg/guide.c#L492-L567) · [guide.c · compress_part L450–480](../src/epg/guide.c#L450-L480) · [guide.c · send_body L425–434](../src/epg/guide.c#L425-L434)。
+对应代码见 [common.c · matches_etag L113–143](../src/common/common.c#L113-L143) · [common.c · cached_response L145–161](../src/common/common.c#L145-L161) · [server.c · handle L105–222](../src/gateway/server.c#L105-L222) · [guide.c · guide_get L569–676](../src/epg/guide.c#L569-L676) · [guide.c · emit L482–491](../src/epg/guide.c#L482-L491) · [guide.c · render_guide L492–567](../src/epg/guide.c#L492-L567) · [guide.c · compress_part L450–480](../src/epg/guide.c#L450-L480) · [guide.c · send_body L425–434](../src/epg/guide.c#L425-L434)。
 
 #### 凌晨更新到一半断网，早上还有节目单吗？
 
@@ -871,7 +875,7 @@ python3 tools/migrate.py --exe ./build/release/iptv-gateway -C "$HOME/.config/ip
 
 没有 Python 的路由器可先私下备份配置，再在 `/etc/iptv-gateway/user.conf` 末尾分别追加 `stbtype=` 和 `stb_ua=` 两行并填好值。保持目录权限 `0700`、文件权限 `0600`，执行 `iptv-gateway check -C /etc/iptv-gateway` 通过后再启动。
 
-对应代码见 [main.c · run L29–108](../src/main.c#L29-L108) · [server.c · control_request L264–300](../src/gateway/server.c#L264-L300) · [server.c · serve L321–448](../src/gateway/server.c#L321-L448) · [migrate.py · migrate_profile L18–37](../tools/migrate.py#L18-L37) · [migrate.py · upgrade L40–107](../tools/migrate.py#L40-L107)。
+对应代码见 [main.c · run L29–108](../src/main.c#L29-L108) · [server.c · control_request L291–327](../src/gateway/server.c#L291-L327) · [server.c · serve L366–494](../src/gateway/server.c#L366-L494) · [migrate.py · migrate_profile L18–37](../tools/migrate.py#L18-L37) · [migrate.py · upgrade L40–107](../tools/migrate.py#L40-L107)。
 
 #### macOS 和 Linux
 
@@ -988,7 +992,7 @@ lan=192.168.18.0/24
 
 两个地址族共用域名时，外部端口要在两边都可达。若只经 IPv6 后端回源，就配置对应的 `public_base6`。家庭公网地址变化时更新动态 DNS。共享公网 IPv4 没有入站映射时，本户只改端口转发可能仍不通。域名外面能用、屋里失败，要检查路由器回环和内网 DNS。高位端口不能代替访问控制。证书和转发示例见[快速上手](../README.md#公网访问域名和端口转发)。
 
-对应代码见 [config.c · valid_origin L266–311](../src/config/config.c#L266-L311) · [access.c · allowed L27–40](../src/auth/access.c#L27-L40) · [access.c · origin L78–121](../src/auth/access.c#L78-L121) · [config.c · valid_origin L266–311](../src/config/config.c#L266-L311) · [server.c · listener L214–247](../src/gateway/server.c#L214-L247) · [forward.py · forward L57–126](../tests/forward.py#L57-L126)。
+对应代码见 [config.c · valid_origin L266–311](../src/config/config.c#L266-L311) · [access.c · allowed L27–40](../src/auth/access.c#L27-L40) · [access.c · origin L78–121](../src/auth/access.c#L78-L121) · [config.c · valid_origin L266–311](../src/config/config.c#L266-L311) · [server.c · listener L233–274](../src/gateway/server.c#L233-L274) · [forward.py · forward L57–126](../tests/forward.py#L57-L126)。
 
 ### 八、两份配置逐项对照
 
@@ -1016,14 +1020,14 @@ lan=192.168.18.0/24
 
 | 参数与模板行 | 怎么选，影响什么 |
 |---|---|
-| [`host4` L5–7](../config/defaults.conf#L5-L7) | **家庭 IPv4 地址**  本机用 127.0.0.1。客厅电视也看，就填运行网关那台设备的固定内网地址，示例 host4=192.168.18.200。不要填电视、光猫或公网地址。 默认 `127.0.0.1`。无额外缓存。改成内网地址后监听所有 IPv4 接口，本机仍能用 127.0.0.1。 [server.c L214–247](../src/gateway/server.c#L214-L247) |
+| [`host4` L5–7](../config/defaults.conf#L5-L7) | **家庭 IPv4 地址**  本机用 127.0.0.1。客厅电视也看，就填运行网关那台设备的固定内网地址，示例 host4=192.168.18.200。不要填电视、光猫或公网地址。 默认 `127.0.0.1`。无额外缓存。改成内网地址后监听所有 IPv4 接口，本机仍能用 127.0.0.1。 [server.c L233–274](../src/gateway/server.c#L233-L274) |
 | [`lan` L9–11](../config/defaults.conf#L9-L11) | **家庭允许网段**  只在本机看保留默认。上例若子网掩码是 255.255.255.0，填 lan=192.168.18.0/24。只填一段，程序始终允许回环来源，不用再加 127。 默认 `127.0.0.0/8`。仅保存一个网段。它控制谁能访问，不能代替路由器的防火墙。 [access.c L27–40](../src/auth/access.c#L27-L40) |
-| [`host6` L13–15](../config/defaults.conf#L13-L15) | **IPv6 地址**  本机用 ::1。固定地址举例 2001:db8:18:7:1234:5678:9abc:def0，此时下面两项都留空。想自动寻找地址才清空本项。 默认 `::1`。无额外缓存。除 ::1 以外（包括留空）监听全部 IPv6 接口，播放请求都要令牌。 [server.c L214–247](../src/gateway/server.c#L214-L247) |
+| [`host6` L13–15](../config/defaults.conf#L13-L15) | **IPv6 地址**  本机用 ::1。固定地址举例 2001:db8:18:7:1234:5678:9abc:def0，此时下面两项都留空。想自动寻找地址才清空本项。 默认 `::1`。无额外缓存。除 ::1 以外（包括留空）监听全部 IPv6 接口，播放请求都要令牌。 [server.c L233–274](../src/gateway/server.c#L233-L274) |
 | [`interface` L17–19](../config/defaults.conf#L17-L19) | **自动选择 IPv6 的网卡**  仅在 host6 和 public_base6 都留空时筛选地址。Mac 例如 en0，路由器例如 br-lan，留空检查全部网卡。 默认 留空。只在生成地址时临时读取网卡列表。 [access.c L78–121](../src/auth/access.c#L78-L121) |
 | [`iptv_interface` L21–23](../config/defaults.conf#L21-L23) | **macOS 的 IPTV 上联网卡**  默认留空，跟随系统路由。开 Clash 虚拟网卡后登录超时，可填接入天津联通的网卡，例如 iptv_interface=en0。影响平台认证、节目单、台标、组播和回看，不改变播放器访问地址。非 Mac 请留空。 默认 留空。网卡名占 16 字节。按连接选择网卡，不逐包查找，不开新端口。网卡名填错会影响登录，换网卡后请改这里并重启。 [common.c L79–91](../src/common/common.c#L79-L91) |
 | [`suffix6` L25–27](../config/defaults.conf#L25-L27) | **稳定 IPv6 后缀**  自动选址时可填设备地址最后四组，如 1234:5678:9abc:def0。前缀变化后仍按后半段找已有地址。固定地址不用填，自动模式留空则只找唯一稳定的 /128 地址。 默认 留空。无持久内存增量。 [access.c L78–121](../src/auth/access.c#L78-L121) |
-| [`port4` L29–31](../config/defaults.conf#L29-L31) | **IPv4 服务端口**  例如 31090，播放器中写 http://127.0.0.1:31090/playlist.m3u。 范围 1 至 65535。 默认 `31090`。每个入口使用一个监听套接字。 [server.c L214–247](../src/gateway/server.c#L214-L247) |
-| [`port6` L33–35](../config/defaults.conf#L33-L35) | **IPv6 服务端口**  例如 31096，必须和 port4 不同。所有请求需要令牌。 范围 1 至 65535。 默认 `31096`。每个入口使用一个监听套接字。 [server.c L214–247](../src/gateway/server.c#L214-L247) |
+| [`port4` L29–31](../config/defaults.conf#L29-L31) | **IPv4 服务端口**  例如 31090，播放器中写 http://127.0.0.1:31090/playlist.m3u。 范围 1 至 65535。 默认 `31090`。每个入口使用一个监听套接字。 [server.c L233–274](../src/gateway/server.c#L233-L274) |
+| [`port6` L33–35](../config/defaults.conf#L33-L35) | **IPv6 服务端口**  例如 31096，必须和 port4 不同。所有请求需要令牌。 范围 1 至 65535。 默认 `31096`。每个入口使用一个监听套接字。 [server.c L233–274](../src/gateway/server.c#L233-L274) |
 
 ##### 外部访问地址
 
@@ -1043,9 +1047,9 @@ lan=192.168.18.0/24
 
 | 参数与模板行 | 怎么选，影响什么 |
 |---|---|
-| [`clients` L53–58](../config/defaults.conf#L53-L58) | **同时播放上限**  直播或回看每条连接占 1 路，分片下载可占多路。K2P B1 建议 2，兼做主路由时可降为 1。 范围 1 至 256。 桌面 `80`，路由器 `2` / `2` / `4`。每个活跃连接预留 256 KiB 线程栈地址空间，实际驻留按需增长，另计媒体和网络缓冲。macOS 每路本机视频中转请求收发缓冲各 128 KiB，实际占用由系统决定。 [server.c L321–448](../src/gateway/server.c#L321-L448) |
-| [`uhd_clients` L60–65](../config/defaults.conf#L60-L65) | **超高清连接上限**  包含在总路数内。按频道名中的 4K、8K、UHD 识别，0 表示只受总路数限制。单核路由器建议 1，超限返回 503。 范围 0 至 256。 桌面 `0`，路由器 `1` / `1` / `2`。仅增加一个计数器。Linux 本地媒体加速每路另占一对管道描述符和按需分配的内核管道缓冲，常见容量 64 KiB，取决于内核。 [src/gateway/server.c L170](../src/gateway/server.c#L170) |
-| [`aux_clients` L67–72](../config/defaults.conf#L67-L72) | **非播放连接余量**  给取台标、节目单和健康检查留位置，例如 4。总连接上限为 clients 加本项。 范围 2 至 32。 桌面 `24`，路由器 `4` / `6` / `8`。每增加 1 个活跃请求最多增加一个 256 KiB 线程栈预留。 [server.c L321–448](../src/gateway/server.c#L321-L448) |
+| [`clients` L53–58](../config/defaults.conf#L53-L58) | **同时播放上限**  直播或回看每条连接占 1 路，分片下载可占多路。K2P B1 建议 2，兼做主路由时可降为 1。 范围 1 至 256。 桌面 `80`，路由器 `2` / `2` / `4`。每个活跃连接预留 256 KiB 线程栈地址空间，实际驻留按需增长，另计媒体和网络缓冲。macOS 每路本机视频中转请求收发缓冲各 128 KiB，实际占用由系统决定。 [server.c L366–494](../src/gateway/server.c#L366-L494) |
+| [`uhd_clients` L60–65](../config/defaults.conf#L60-L65) | **超高清连接上限**  包含在总路数内。按频道名中的 4K、8K、UHD 识别，0 表示只受总路数限制。单核路由器建议 1，超限返回 503。 范围 0 至 256。 桌面 `0`，路由器 `1` / `1` / `2`。仅增加一个计数器。Linux 本地媒体加速每路另占一对管道描述符和按需分配的内核管道缓冲，常见容量 64 KiB，取决于内核。 [src/gateway/server.c L189](../src/gateway/server.c#L189) |
+| [`aux_clients` L67–72](../config/defaults.conf#L67-L72) | **非播放连接余量**  给取台标、节目单和健康检查留位置，例如 4。总连接上限为 clients 加本项。 范围 2 至 32。 桌面 `24`，路由器 `4` / `6` / `8`。每增加 1 个活跃请求最多增加一个 256 KiB 线程栈预留。 [server.c L366–494](../src/gateway/server.c#L366-L494) |
 | [`buffers` L74–79](../config/defaults.conf#L74-L79) | **媒体普通缓冲池条数**  例如 1024，网络波动容易卡顿时先检查资源再逐级调高。 范围 128 至 262144。 桌面 `65536`，路由器 `1024` / `2048` / `4096`。每工作进程普通池 1536 字节/条，1024 条上限 1.5 MiB。组播批量池另约 1.5 MiB，控制池和管理结构另计，按需增长。 [media.c L11–41](../src/stream/media.c#L11-L41) |
 | [`workers` L81–83](../config/defaults.conf#L81-L83) | **媒体工作进程数**  例如 1。小路由器保留 1 即可。 范围 1 至 32。 默认 `1`。每增加一个工作进程增加一套独立缓冲池和进程开销，路由器 1024 条档两池约 3 MiB，另计控制池约 384 KiB。 [media.c L11–41](../src/stream/media.c#L11-L41) |
 | [`max_files` L85–87](../config/defaults.conf#L85-L87) | **文件描述符目标上限**  例如 4096，用于打开文件和网络连接，受系统上限约束。 范围 128 至 1048576。 默认 `4096`。调整上限不会预分配等量文件，实际开销取决于系统和活跃连接。 [main.c L29–108](../src/main.c#L29-L108) |
@@ -1058,7 +1062,7 @@ lan=192.168.18.0/24
 | [`timeout` L96–98](../config/defaults.conf#L96-L98) | **网络读写超时秒数**  例如 12。线路慢时可适当延长。 范围 1 至 180。 默认 `12`。不增加单次缓冲，延长慢连接持有内存的时间。 [transport.c L78–209](../src/stream/transport.c#L78-L209) |
 | [`refresh` L100–102](../config/defaults.conf#L100-L102) | **频道刷新间隔秒数**  例如 21600 等于 6 小时，无人观看也会刷新。 范围 1 至 604800。 默认 `21600`。刷新时新旧目录短暂共存，索引下载最多 1 MiB，缩短间隔增加网络和 CPU 开销。 [timer.c L28–116](../src/scheduler/timer.c#L28-L116) |
 | [`net_retry` L104–106](../config/defaults.conf#L104-L106) | **网络失败重试秒数**  例如 60，失败后等一分钟再试。鉴权时遇到网络故障也用这个间隔。 范围 1 至 86400。 默认 `60`。不额外分配常驻缓存。 [timer.c L8–12](../src/scheduler/timer.c#L8-L12) |
-| [`operator_retry` L108–110](../config/defaults.conf#L108-L110) | **挑战鉴权被拒后的重试秒数**  例如 900，运营商明确拒绝后等 15 分钟，不要频繁尝试登录。 范围 1 至 86400。 默认 `900`。失败重试只保留状态，不保存额外请求内容。 [auth.c L1069–1152](../src/archive/auth.c#L1069-L1152) |
+| [`operator_retry` L108–110](../config/defaults.conf#L108-L110) | **挑战鉴权被拒后的重试秒数**  例如 900，运营商明确拒绝后等 15 分钟，不要频繁尝试登录。 范围 1 至 86400。 默认 `900`。失败重试只保留状态，不保存额外请求内容。 [auth.c L1150–1238](../src/archive/auth.c#L1150-L1238) |
 
 ##### 台标
 
@@ -1104,8 +1108,8 @@ lan=192.168.18.0/24
 |---|---|
 | [`user_id` L6–8](../config/user.conf.example#L6-L8) | **用户编号**　区分哪一户开通了电视业务。仅保存一个定长字符串，运行时不写闪存。 [config.c L122–234](../src/config/config.c#L122-L234) |
 | [`stbid` L10–12](../config/user.conf.example#L10-L12) | **机顶盒编号**　区分哪一台设备在使用业务。仅保存一个定长字符串，运行时不写闪存。 [config.c L122–234](../src/config/config.c#L122-L234) |
-| [`stbtype` L14–16](../config/user.conf.example#L14-L16) | **机顶盒型号**　取挑战和门户激活请求中的型号原值；不参与加密签名。仅保存一个定长字符串，运行时不写闪存。 [auth.c L857–946](../src/archive/auth.c#L857-L946) |
-| [`stb_ua` L18–20](../config/user.conf.example#L18-L20) | **机顶盒 User-Agent**　抓包请求头中的完整 User-Agent，用于平台 HTTP 和 RTSP 请求；不参与加密签名。仅保存一个定长字符串，运行时随 HTTP 头和临时媒体配置使用。 [auth.c L667–671](../src/archive/auth.c#L667-L671) |
+| [`stbtype` L14–16](../config/user.conf.example#L14-L16) | **机顶盒型号**　取挑战和门户激活请求中的型号原值；不参与加密签名。仅保存一个定长字符串，运行时不写闪存。 [auth.c L926–1023](../src/archive/auth.c#L926-L1023) |
+| [`stb_ua` L18–20](../config/user.conf.example#L18-L20) | **机顶盒 User-Agent**　抓包请求头中的完整 User-Agent，用于平台 HTTP 和 RTSP 请求；不参与加密签名。仅保存一个定长字符串，运行时随 HTTP 头和临时媒体配置使用。 [auth.c L668–672](../src/archive/auth.c#L668-L672) |
 | [`lan_ip` L22–24](../config/user.conf.example#L22-L24) | **机顶盒局域网 IPv4**　设备在家里网络中的地址。仅保存一个定长字符串，不修改系统网络。 [config.c L122–234](../src/config/config.c#L122-L234) |
 | [`mac` L26–28](../config/user.conf.example#L26-L28) | **机顶盒网卡地址**　用来标识设备的网卡。仅保存一个定长字符串，运行时不写闪存。 [config.c L122–234](../src/config/config.c#L122-L234) |
 | [`stb_ip` L30–32](../config/user.conf.example#L30-L32) | **机顶盒业务 IPv4**　不参与加密签名。按抓包中登录表单的 StbIP 如实填写。仅保存一个定长字符串，不修改设备网卡或系统路由。 [config.c L122–234](../src/config/config.c#L122-L234) |
@@ -1173,7 +1177,7 @@ K2P B1 静态包由 502,808 字节降至 335,528 字节，激进版为 338,072 �
 
 路由器保留精简统计。已有节目单且正在播放超高清时，定时刷新最多顺延 5 分钟，允许继续使用已缓存的过期台标。刷新期间，高清和超高清播放分别让每份日节目请求多等 20 和 100 毫秒。第一次生成和手动刷新可以立即启动。登录维护独立运行。
 
-对应代码见 [diagnostics.c · dashboard L154–258](../src/gateway/diagnostics.c#L154-L258) · [diagnostics.c · play_write L92–110](../src/gateway/diagnostics.c#L92-L110) · [server.c · handle L90–203](../src/gateway/server.c#L90-L203) · [transport.c · wait_media L51–76](../src/stream/transport.c#L51-L76) · [transport.c · relay L338–434](../src/stream/transport.c#L338-L434) · [timer.c · scheduler L28–116](../src/scheduler/timer.c#L28-L116) · [logo.c · logo_get L176–205](../src/logo/logo.c#L176-L205)。
+对应代码见 [diagnostics.c · dashboard L154–273](../src/gateway/diagnostics.c#L154-L273) · [diagnostics.c · play_write L92–110](../src/gateway/diagnostics.c#L92-L110) · [server.c · handle L105–222](../src/gateway/server.c#L105-L222) · [transport.c · wait_media L51–76](../src/stream/transport.c#L51-L76) · [transport.c · relay L338–434](../src/stream/transport.c#L338-L434) · [timer.c · scheduler L28–116](../src/scheduler/timer.c#L28-L116) · [logo.c · logo_get L176–205](../src/logo/logo.c#L176-L205)。
 
 #### 1.2.7 在本机验证了什么？
 
@@ -1200,7 +1204,7 @@ tv-recorder 同时录制 301 和 658 回看，耗时 21.89 秒，两个文件均
 
 **Mac 开 Clash 虚拟网卡后，怎样保证能重新登录？** 播放器到网关、网关到平台是两段路。先确认接入天津联通的网卡名，例如 `en0`。在 `defaults.conf` 填 `iptv_interface=en0` 并重启。留空跟随系统路由。这个选项让网关的 IPv4 平台请求走指定网卡，并通过媒体程序自带的 `upstream-interface` 选择组播与 RTSP 接口。它不改全机路由、Clash 规则或手机的网络路径。原来的 `interface` 只用来选择公布给播放器的 IPv6 地址。网卡名变更后需同步修改，填写错误会影响认证。
 
-对应代码见 [common.c · bind_iptv_interface L79–91](../src/common/common.c#L79-L91) · [auth.c · connect_to L354–377](../src/archive/auth.c#L354-L377) · [transport.c · dial L12–47](../src/stream/transport.c#L12-L47) · [media.c · start_media L11–41](../src/stream/media.c#L11-L41)。
+对应代码见 [common.c · bind_iptv_interface L79–91](../src/common/common.c#L79-L91) · [auth.c · connect_to L355–378](../src/archive/auth.c#L355-L378) · [transport.c · dial L12–47](../src/stream/transport.c#L12-L47) · [media.c · start_media L11–41](../src/stream/media.c#L11-L41)。
 
 **为什么网关更快送到，出画仍可能一样快？** Mac 收到本机媒体进程的一小批数据后，只要首个 188 字节包校验通过，就把已有的数据连响应头一起交给播放器。每次最多取 64 KiB，无需等满。缓冲区位于现有的 256 KiB 线程栈内，每路比原来多用约 52 KiB 栈空间。播放器仍要等视频参数、关键帧和自身缓冲。四个高清频道各测五次，两版各 20 次都解出首帧，FFmpeg 中位数为 2.385 秒和 2.409 秒。没有观察到稳定的首帧提速。
 
@@ -1263,7 +1267,7 @@ Mac 在恢复或生成节目单后，由原有调度线程分别准备两份压�
 
 中央-5+ 高清（318）用 v1.2.4 做四次对照。FFmpeg 默认探测解出首帧约需 5.51 秒，使用 400 万字节、2 秒的设置约需 2.44 秒。这里测的是本机解码，手机外网还受播放缓冲和网络波动影响。功能测试3-4K低（986）实测也是 H.264 1920×1080，是否启用高清首包处理仍按频道名判断。
 
-对应代码见 [server.c · handle L90–203](../src/gateway/server.c#L90-L203) · [transport.c · open_source L78–209](../src/stream/transport.c#L78-L209) · [transport.c · relay L338–434](../src/stream/transport.c#L338-L434)。
+对应代码见 [server.c · handle L105–222](../src/gateway/server.c#L105-L222) · [transport.c · open_source L78–209](../src/stream/transport.c#L78-L209) · [transport.c · relay L338–434](../src/stream/transport.c#L338-L434)。
 
 同一份真实节目单在本机测试中，首次请求仍需传输完整内容。缓存命中时，支持条件请求的播放器收到 `304`，响应体从 639,232 字节降到 0。播放器是否省去再次导入，取决于它如何处理这个响应。
 
@@ -1301,7 +1305,7 @@ Mac 在恢复或生成节目单后，由原有调度线程分别准备两份压�
 | 鉴权、回看目录和录制 | 登录线程等待定时唤醒，回看目录逐台查询。保留网络失败 60 秒、平台拒绝 900 秒的重试间隔。录制任务分批启动，先减每个任务的分片数，避免同时向平台索取过多回看地址。 |
 | 取节目单时切台失败 | `aux_clients` 只抬高总连接上限，节目单和台标也可能占满全部连接。降低它不能单独限制压缩任务。现有并发限制按路数和频道名判断，不会依据 CPU 占用自动降载。 |
 
-对应代码见 [timer.c · scheduler L28–116](../src/scheduler/timer.c#L28-L116) · [guide.c · from_days L260–296](../src/epg/guide.c#L260-L296) · [logo.c · logo_get L176–205](../src/logo/logo.c#L176-L205) · [auth.c · auth_worker L1069–1152](../src/archive/auth.c#L1069-L1152) · [catchup.c · archive_worker L211–261](../src/archive/catchup.c#L211-L261) · [server.c · serve L321–448](../src/gateway/server.c#L321-L448)。
+对应代码见 [timer.c · scheduler L28–116](../src/scheduler/timer.c#L28-L116) · [guide.c · from_days L260–296](../src/epg/guide.c#L260-L296) · [logo.c · logo_get L176–205](../src/logo/logo.c#L176-L205) · [auth.c · auth_worker L1150–1238](../src/archive/auth.c#L1150-L1238) · [catchup.c · archive_worker L211–261](../src/archive/catchup.c#L211-L261) · [server.c · serve L366–494](../src/gateway/server.c#L366-L494)。
 
 **下一步优先测什么？** 先在真机同时播放 4K、打开节目单并切台，记录每秒吞吐、CPU 空闲、软中断和切台时间。若多份节目单同时压缩造成卡顿，优先单独限制并行压缩数，给播放留连接。64 MiB 档仍建议错开客户端更新。回看目录、频道号和播放列表也有重复查表，但 118 个频道的规模下应先测量再引入索引。
 
@@ -1309,7 +1313,7 @@ Mac 在恢复或生成节目单后，由原有调度线程分别准备两份压�
 
 录制器的播放列表、地址重写和节目单要指向同一个网关。使用本机默认 IPv4 时分别填写 `http://127.0.0.1:31090/playlist.m3u?v=2`、`127.0.0.1:31090`、`http://127.0.0.1:31090/epgiptv.gz`。
 
-对应代码见 [transport.c · relay_local_splice L292–335](../src/stream/transport.c#L292-L335) · [transport.c · relay L338–434](../src/stream/transport.c#L338-L434) · [server.c · handle L90–203](../src/gateway/server.c#L90-L203) · [guide.c · guide_get L569–676](../src/epg/guide.c#L569-L676)。
+对应代码见 [transport.c · relay_local_splice L292–335](../src/stream/transport.c#L292-L335) · [transport.c · relay L338–434](../src/stream/transport.c#L338-L434) · [server.c · handle L105–222](../src/gateway/server.c#L105-L222) · [guide.c · guide_get L569–676](../src/epg/guide.c#L569-L676)。
 
 #### 客厅看直播，卧室看回放，路由器得记住多少东西？
 
@@ -1326,7 +1330,7 @@ Mac 在恢复或生成节目单后，由原有调度线程分别准备两份压�
 
 每条普通缓冲是 1536 字节。64 MiB 档按 `1024 × 1536` 得到 1,572,864 字节。批量池每块 65,536 字节，最多 `max(4, 普通池字节数整除 65536)` 块，该档共 24 块。控制池另计 `256 × 1536 = 384 KiB`。桌面控制池上限 6 MiB。每增加一个工作进程，都增加一套池。元数据、套接字、线程栈、压缩工作区以及其他系统服务仍需内存。每连接的 256 KiB 是线程栈预留空间，不能直接当成物理内存已用量。
 
-对应代码见 [server.c · serve L321–448](../src/gateway/server.c#L321-L448) · [third_party/rtp2httpd/src/buffer_pool.h L9–24](https://github.com/stackia/rtp2httpd/blob/9b8b0a38baea7d5819e1fd4de2c02c2f00983a65/src/buffer_pool.h#L9-L24) · [third_party/rtp2httpd/src/buffer_pool.c L291–298](https://github.com/stackia/rtp2httpd/blob/9b8b0a38baea7d5819e1fd4de2c02c2f00983a65/src/buffer_pool.c#L291-L298) · [third_party/rtp2httpd/src/send_queue.c L40–48](https://github.com/stackia/rtp2httpd/blob/9b8b0a38baea7d5819e1fd4de2c02c2f00983a65/src/send_queue.c#L40-L48)。
+对应代码见 [server.c · serve L366–494](../src/gateway/server.c#L366-L494) · [third_party/rtp2httpd/src/buffer_pool.h L9–24](https://github.com/stackia/rtp2httpd/blob/9b8b0a38baea7d5819e1fd4de2c02c2f00983a65/src/buffer_pool.h#L9-L24) · [third_party/rtp2httpd/src/buffer_pool.c L291–298](https://github.com/stackia/rtp2httpd/blob/9b8b0a38baea7d5819e1fd4de2c02c2f00983a65/src/buffer_pool.c#L291-L298) · [third_party/rtp2httpd/src/send_queue.c L40–48](https://github.com/stackia/rtp2httpd/blob/9b8b0a38baea7d5819e1fd4de2c02c2f00983a65/src/send_queue.c#L40-L48)。
 
 #### 把七天节目单缩成三天，值得吗？
 
@@ -1460,7 +1464,7 @@ python3 ~/iptv-gateway/deploy/macos/service.py status
 
 `check` 只核对本地格式，启动后还要看 `auth=ready`。只改完文件而不重启，正在运行的进程不会重新读入认证资料。
 
-对应代码见 [config.c · parse L122–234](../src/config/config.c#L122-L234) · [config.c · configure L346–451](../src/config/config.c#L346-L451) · [auth.c · try_auth_dynamic L857–946](../src/archive/auth.c#L857-L946) · [auth.c · finish_login L747–855](../src/archive/auth.c#L747-L855)。
+对应代码见 [config.c · parse L122–234](../src/config/config.c#L122-L234) · [config.c · configure L346–451](../src/config/config.c#L346-L451) · [auth.c · try_auth_dynamic L926–1023](../src/archive/auth.c#L926-L1023) · [auth.c · finish_login L748–856](../src/archive/auth.c#L748-L856)。
 
 #### 10.3 频道、节目单和台标拿到了什么？
 

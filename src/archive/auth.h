@@ -17,6 +17,7 @@ time_t auth_replay_sample(unsigned long version);
 void auth_health(Health *h);
 int auth_des_selftest(void);
 const char *auth_state_name(int state);
+const char *auth_error_message(const Health *h);
 int auth_platform_get(const char *path, char *out, size_t outcap, size_t *outlen);
 #ifdef GW_TEST_AUTH
 int auth_test_bypass(void);
