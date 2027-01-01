@@ -73,9 +73,17 @@ class Stream(socketserver.StreamRequestHandler):
                 )
                 if method == b"PLAY":
                     frame = b"$" + struct.pack("!BH", 0, 7 * 188) + PACKET * 7
+                    frames = getattr(self.server, "frames", (frame,))
+                    interval = getattr(self.server, "interval", 0)
+                    due = time.monotonic()
                     while True:
-                        self.wfile.write(frame)
-                        time.sleep(0.001)
+                        for payload in frames:
+                            self.wfile.write(payload)
+                            if interval:
+                                due += interval
+                                time.sleep(max(0, due - time.monotonic()))
+                            else:
+                                time.sleep(0.001)
         except OSError:
             pass
 

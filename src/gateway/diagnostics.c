@@ -3,6 +3,13 @@
 #include "archive/catchup.h"
 #include "epg/parser.h"
 
+int64_t elapsed_ms(void) {
+  struct timespec t;
+  clock_gettime(CLOCK_MONOTONIC, &t);
+  return (int64_t)t.tv_sec * 1000 + t.tv_nsec / 1000000;
+}
+
+#ifndef GW_HEADLESS
 typedef struct {
   int64_t start, first, sample, ended;
   time_t requested;
@@ -31,12 +38,6 @@ static Viewer viewers[256], recent[16];
 static unsigned head;
 static _Thread_local Viewer current;
 static _Thread_local int index_in_table = -1;
-
-int64_t elapsed_ms(void) {
-  struct timespec t;
-  clock_gettime(CLOCK_MONOTONIC, &t);
-  return (int64_t)t.tv_sec * 1000 + t.tv_nsec / 1000000;
-}
 
 void play_event(Event event) {
   time_t hour = time(NULL) / 3600;
@@ -88,6 +89,19 @@ void play_first(bool retried) {
 }
 
 #ifdef __APPLE__
+#ifdef GW_HANDOFF
+void play_direct(const uint64_t stats[4]) {
+  int64_t now = elapsed_ms();
+  if (now > current.sample)
+    current.rate = (stats[0] - current.bytes) * 8 / (now - current.sample);
+  current.sample = now;
+  current.bytes = stats[0];
+  current.max_gap = stats[1];
+  current.blocked = stats[2];
+  current.max_write = stats[3];
+  publish();
+}
+#endif
 // No shared lock on the packet path. Publish a sample at most once a second.
 void play_write(size_t bytes, int64_t before) {
   int64_t now = elapsed_ms();
@@ -271,3 +285,4 @@ void dashboard(int fd) {
   fputs("</html>", f);
   fclose(f);
 }
+#endif

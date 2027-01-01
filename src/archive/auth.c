@@ -1032,7 +1032,6 @@ static _Atomic int auth_stopping;
 static int auth_state = AUTH_STARTING;
 static LoginError login_error;
 static unsigned long auth_generation, session_version;
-static int ever_ready;
 static char active_sid[SID_LEN + 1];
 static time_t sid_at, replay_sample;
 static int checks_done;
@@ -1083,7 +1082,6 @@ static void store_sid(const char *sid, time_t sample)
     auth_state = AUTH_READY;
     login_error = (LoginError){0};
     session_version++;
-    ever_ready = 1;
     checks_done = 0;
     pthread_mutex_lock(&mu);
     state.auth_state = AUTH_READY;
@@ -1092,6 +1090,7 @@ static void store_sid(const char *sid, time_t sample)
     state.auth_checks = 0;
     pthread_mutex_unlock(&mu);
     pthread_mutex_unlock(&auth_mu);
+    archive_notify();
 }
 
 static void drop_sid(int st, LoginError error)
@@ -1280,27 +1279,12 @@ void auth_stop(void)
     thread_started = 0;
 }
 
-static void auth_snapshot(int *st, int *ready, int *ever)
-{
-    pthread_mutex_lock(&auth_mu);
-    *st = auth_state;
-    *ready = auth_state == AUTH_READY && sid_ok(active_sid);
-    *ever = ever_ready;
-    pthread_mutex_unlock(&auth_mu);
-}
-
 bool auth_ready(void)
 {
-    int st, ready, ever;
-    auth_snapshot(&st, &ready, &ever);
+    pthread_mutex_lock(&auth_mu);
+    bool ready = auth_state == AUTH_READY && sid_ok(active_sid);
+    pthread_mutex_unlock(&auth_mu);
     return ready;
-}
-
-bool auth_ever_ready(void)
-{
-    int st, ready, ever;
-    auth_snapshot(&st, &ready, &ever);
-    return ever;
 }
 
 unsigned long auth_session_version(void)
@@ -1352,8 +1336,10 @@ static void auth_invalidate(unsigned long version)
         pthread_cond_broadcast(&auth_cv);
     }
     pthread_mutex_unlock(&auth_mu);
-    if (changed)
+    if (changed) {
+        archive_notify();
         note("operator session invalidated; re-authenticating");
+    }
 }
 
 #ifdef GW_TEST_AUTH

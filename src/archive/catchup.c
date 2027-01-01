@@ -17,7 +17,35 @@ static int archive_ran;
 static pthread_mutex_t archive_mu = PTHREAD_MUTEX_INITIALIZER;
 static pthread_t archive_thread;
 static int archive_thread_started;
-static volatile sig_atomic_t archive_stop_flag;
+static _Atomic int archive_stop_flag;
+static pthread_cond_t changed = PTHREAD_COND_INITIALIZER;
+
+void archive_notify(void) {
+  pthread_mutex_lock(&archive_mu);
+  pthread_cond_signal(&changed);
+  pthread_mutex_unlock(&archive_mu);
+}
+
+// Session transitions notify after releasing auth_mu.
+enum WaitFor { SESSION_CHANGE, NEW_LOGIN, BACKOFF };
+static bool archive_wait(int seconds, unsigned long version, enum WaitFor mode) {
+  struct timespec end;
+  clock_gettime(CLOCK_REALTIME, &end);
+  end.tv_sec += seconds;
+  bool retry = false;
+  pthread_mutex_lock(&archive_mu);
+  while (!archive_stop_flag && !stopping) {
+    unsigned long now = auth_session_version();
+    if (mode != BACKOFF && now != version && (mode == SESSION_CHANGE || now)) {
+      retry = true;
+      break;
+    }
+    if (pthread_cond_timedwait(&changed, &archive_mu, &end))
+      break;
+  }
+  pthread_mutex_unlock(&archive_mu);
+  return retry;
+}
 
 static void strip_window(const char *src, char *dst, size_t cap) {
   const char *q = strchr(src, '?');
@@ -214,21 +242,18 @@ static void *archive_worker(void *arg) {
   while (!archive_stop_flag && !stopping) {
 #ifdef GW_TEST_AUTH
     if (auth_test_bypass()) {
-      for (int i = 0; i < 60 && !archive_stop_flag && !stopping; i++)
-        usleep(100000);
+      archive_wait(60, 0, BACKOFF);
       continue;
     }
 #endif
     unsigned long version = auth_session_version();
     if (!version) {
-      for (int i = 0; i < 10 && !archive_stop_flag && !stopping; i++)
-        usleep(100000);
+      archive_wait(60, 0, SESSION_CHANGE);
       continue;
     }
     int rc = collect(version);
     if (rc > 0) {
-      for (int i = 0; i < 20 && !archive_stop_flag && !stopping; i++)
-        usleep(100000);
+      archive_wait(2, version, SESSION_CHANGE);
       continue;
     }
     if (rc < 0) {
@@ -238,23 +263,10 @@ static void *archive_worker(void *arg) {
       int seconds = rc == -2 ? cfg.operator_retry : cfg.net_retry;
       // Retry an interrupted scan once on a fresh login. Repeated rejection
       // must still respect the configured backoff.
-      bool retry = false;
-      for (int i = 0; i < seconds && !archive_stop_flag && !stopping; i++) {
-        unsigned long current = auth_session_version();
-        if (rc == -2 && !retried && current && current != version) {
-          retry = true;
-          break;
-        }
-        sleep(1);
-      }
-      retried = retry;
+      retried = archive_wait(seconds, version, rc == -2 && !retried ? NEW_LOGIN : BACKOFF);
     } else {
       retried = false;
-      for (int i = 0; i < cfg.refresh && !archive_stop_flag && !stopping; i++) {
-        if (auth_session_version() != version)
-          break;
-        usleep(1000000);
-      }
+      archive_wait(cfg.refresh, version, SESSION_CHANGE);
     }
   }
   return NULL;
@@ -272,6 +284,7 @@ void archive_start(void) {
 
 void archive_stop(void) {
   archive_stop_flag = 1;
+  archive_notify();
   if (archive_thread_started) {
     pthread_join(archive_thread, NULL);
     archive_thread_started = 0;
@@ -292,58 +305,31 @@ bool archive_available(const Channel *ch) {
   return found;
 }
 
-// collect() walks the catalogue in order. A single pass gives a consistent
-// snapshot for a playlist or health check, with no lock held during output.
+// Match by number even when a replacement catalogue has reordered channels.
+// Take a consistent snapshot for a playlist or health check, with no lock held during output.
 int archive_flags(const Catalog *list, bool flags[MAX_ROWS]) {
   if (!list)
     return 0;
   bool ready = auth_ready();
-  int count = 0, cursor = 0;
-  pthread_mutex_lock(&archive_mu);
+  int count = 0;
   for (int i = 0; i < list->n; i++) {
-    bool hit = ready && cursor < archive_n &&
-               !strcmp(archive[cursor].no, list->row[i].no);
-    cursor += hit;
-    flags[i] = hit || list->row[i].archive;
+    flags[i] = list->row[i].archive != NULL;
     count += flags[i];
   }
-  // A replacement catalogue may have removed or reordered stations.
-  if (ready && cursor != archive_n) {
-    for (int i = 0; i < list->n; i++) {
-      if (flags[i])
-        continue;
-      for (int j = cursor; j < archive_n; j++)
-        if (!strcmp(archive[j].no, list->row[i].no)) {
-          flags[i] = true;
-          count++;
-          break;
-        }
+  if (!ready)
+    return count;
+  pthread_mutex_lock(&archive_mu);
+  for (int i = 0; i < archive_n; i++) {
+    const Channel *ch = lookup(list, archive[i].no);
+    if (ch && !flags[ch - list->row]) {
+      flags[ch - list->row] = true;
+      count++;
     }
   }
   pthread_mutex_unlock(&archive_mu);
   return count;
 }
 
-static int local_stamp(time_t t, char *out, size_t cap) {
-  struct tm tm;
-  return localtime_r(&t, &tm) && strftime(out, cap, "%Y%m%d%H%M%S", &tm) == 14
-             ? 0
-             : -1;
-}
-static time_t parse_stamp(const char *s) {
-  if (strlen(s) != 14 || strspn(s, "0123456789") != 14)
-    return -1;
-  struct tm t = {.tm_isdst = -1};
-  if (sscanf(s, "%4d%2d%2d%2d%2d%2d", &t.tm_year, &t.tm_mon, &t.tm_mday,
-             &t.tm_hour, &t.tm_min, &t.tm_sec) != 6)
-    return -1;
-  t.tm_year -= 1900;
-  t.tm_mon--;
-  time_t v = mktime(&t);
-  char check[16];
-  return v < 0 || local_stamp(v, check, sizeof check) || strcmp(check, s) ? -1
-                                                                         : v;
-}
 static int utc_plus(const time_t t, char *out, size_t cap) {
   struct tm tm;
   return gmtime_r(&t, &tm) && strftime(out, cap, "%Y%m%d%H%M%S", &tm) == 14
@@ -363,33 +349,12 @@ static int fresh_base(const Channel *ch, time_t begin, time_t finish,
   return resolve_replay(ch, qs, qe, out, cap);
 }
 
-int archive_stream_url(const Channel *ch, const char *q, char *url, size_t len,
-                       time_t now) {
+int archive_stream_url(const Channel *ch, time_t begin, time_t finish,
+                       const char *b, const char *e, char *url, size_t len) {
   unsigned long version = auth_session_version();
   if (!version)
     return 503;
   char base[1024];
-  char b[32] = {0}, e[32] = {0}, d[32] = {0};
-  int has = query(q, "b", b, sizeof b);
-  if (!has && ch->live)
-    return 404;
-  time_t begin = has ? parse_stamp(b) : now - cfg.fallback_offset;
-  if (begin < 0 || local_stamp(begin, b, sizeof b))
-    return 400;
-  long duration = cfg.default_duration;
-  if (query(q, "d", d, sizeof d)) {
-    if (!*d || strspn(d, "0123456789") != strlen(d))
-      return 400;
-    duration = strtol(d, NULL, 10);
-  }
-  if (duration < cfg.min_duration)
-    duration = cfg.min_duration;
-  if (duration > cfg.max_duration)
-    duration = cfg.max_duration;
-  time_t finish = query(q, "e", e, sizeof e) ? parse_stamp(e) : begin + duration;
-  if (finish <= begin || finish - begin > cfg.max_duration ||
-      local_stamp(finish, e, sizeof e))
-    return 400;
   // Reuse a scanned base only for an empty response in the same session.
   int fresh = fresh_base(ch, begin, finish, base, sizeof base);
   bool cached = fresh == 0 && find_url(ch, version, base, sizeof base);
@@ -413,12 +378,7 @@ int archive_stream_url(const Channel *ch, const char *q, char *url, size_t len,
 }
 
 const char *operator_archive_status(void) {
-  if (!auth_ready()) {
-    pthread_mutex_lock(&archive_mu);
-    int f = archive_fail;
-    pthread_mutex_unlock(&archive_mu);
-    return f == 2 ? "rejected" : f == 1 ? "source_error" : "pending";
-  }
+  bool ready = auth_ready();
   pthread_mutex_lock(&archive_mu);
   int ran = archive_ran, n = archive_n, f = archive_fail;
   pthread_mutex_unlock(&archive_mu);
@@ -426,12 +386,7 @@ const char *operator_archive_status(void) {
     return "rejected";
   if (f == 1)
     return "source_error";
-  if (!ran)
+  if (!ready || !ran)
     return "pending";
   return n ? "listed" : "unmatched";
-}
-
-void archive_health(Health *h) {
-  (void)h;
-  h->auth_checks = auth_ever_ready() ? h->auth_checks : 0;
 }

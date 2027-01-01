@@ -453,9 +453,12 @@ def main():
                         clients.append((c, r))
                     assert health()["active"] == n
                 get("127.0.0.1", v4, "/tv?ch=7", expect=503)
-                page = get("127.0.0.1", v4, "/diagnostics").decode()
-                assert "总路数已满 <b>1</b>" in page and "正在播放" in page
-                assert "token=" not in page and "TEST-USER" not in page
+                if os.getenv("GW_EXPECT_HEADLESS"):
+                    get("127.0.0.1", v4, "/diagnostics", expect=404)
+                else:
+                    page = get("127.0.0.1", v4, "/diagnostics").decode()
+                    assert "总路数已满 <b>1</b>" in page and "正在播放" in page
+                    assert "token=" not in page and "TEST-USER" not in page
                 get("::1", v6, "/diagnostics", expect=403)
                 print("PASS: 1, 8, 32, 64, 80 held streams, 81st rejected")
             finally:

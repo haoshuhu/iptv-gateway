@@ -49,10 +49,16 @@ static void health(int fd, bool http) {
       *out++ = *p;
     }
     *out = 0;
+#ifdef GW_HEADLESS
+    fmt(local, sizeof local,
+        ",\"auth_error_code\":\"%s\",\"auth_error_message\":\"%s\","
+        "\"diagnostics_url\":\"\"", h.auth_error_code, message);
+#else
     fmt(local, sizeof local,
         ",\"auth_error_code\":\"%s\",\"auth_error_message\":\"%s\","
         "\"diagnostics_url\":\"http://127.0.0.1:%d/diagnostics\"",
         h.auth_error_code, message, diagnostics_port);
+#endif
   }
   time_t now = time(NULL);
   int n = fmt(
@@ -220,15 +226,78 @@ static void handle(int fd, bool v6, uint32_t peer, bool diagnostics_only) {
   } else
     error_response(fd, 404);
 }
+#ifdef GW_POOL
+// Hand work only to threads already waiting. Long-lived streams cannot
+// occupy a fixed pool and starve status, playlist or control requests.
+enum { SPARES = 4 };
+static Client pending[SPARES];
+static int waiting, queued, next_client;
+static pthread_cond_t work = PTHREAD_COND_INITIALIZER;
+#endif
+
 static void *client_thread(void *arg) {
   Client c = *(Client *)arg;
   free(arg);
-  handle(c.fd, c.v6, c.ip, false);
-  close(c.fd);
+  for (;;) {
+    handle(c.fd, c.v6, c.ip, false);
+    close(c.fd);
+    pthread_mutex_lock(&mu);
+    connections--;
+#ifdef GW_POOL
+    if (!stopping && waiting < SPARES) {
+      struct timespec until;
+      clock_gettime(CLOCK_REALTIME, &until);
+      until.tv_sec += 30;
+      waiting++;
+      while (!queued && !stopping)
+        if (pthread_cond_timedwait(&work, &mu, &until))
+          break;
+      waiting--;
+      if (queued) {
+        c = pending[next_client];
+        next_client = (next_client + 1) % SPARES;
+        queued--;
+        pthread_mutex_unlock(&mu);
+        continue;
+      }
+    }
+#endif
+    pthread_mutex_unlock(&mu);
+    return NULL;
+  }
+}
+
+static void dispatch(Client client, const pthread_attr_t *attr) {
+  pthread_mutex_lock(&mu);
+  if (connections >= cfg.clients + cfg.aux_clients) {
+    pthread_mutex_unlock(&mu);
+    play_event(PLAY_HTTP_FULL);
+    error_response(client.fd, 503);
+    close(client.fd);
+    return;
+  }
+  connections++;
+#ifdef GW_POOL
+  if (queued < waiting) {
+    pending[(next_client + queued++) % SPARES] = client;
+    pthread_cond_signal(&work);
+    pthread_mutex_unlock(&mu);
+    return;
+  }
+#endif
+  pthread_mutex_unlock(&mu);
+  Client *c = malloc(sizeof *c);
+  pthread_t th;
+  if (c) {
+    *c = client;
+    if (!pthread_create(&th, attr, client_thread, c))
+      return;
+    free(c);
+  }
+  close(client.fd);
   pthread_mutex_lock(&mu);
   connections--;
   pthread_mutex_unlock(&mu);
-  return NULL;
 }
 static int listener(bool six, bool diagnostics_only) {
 #ifdef GW_TEST_AUTH
@@ -328,7 +397,11 @@ int control_request(const char *cmd) {
 static int wait_for_auth(int control_fd) {
   // Keep both player ports closed until login succeeds. Only local status
   // reports the temporary loopback address for the diagnostics page.
+#ifdef GW_HEADLESS
+  int diag = -1;
+#else
   int diag = listener(false, true);
+#endif
   struct pollfd p[] = {{control_fd, POLLIN, 0}, {diag, POLLIN, 0}};
   int result = 0;
   while (!stopping && !auth_ready()) {
@@ -452,34 +525,17 @@ int serve(void) {
           close(fd);
           continue;
         }
-        pthread_mutex_lock(&mu);
-        bool busy = connections >= cfg.clients + cfg.aux_clients;
-        if (!busy)
-          connections++;
-        pthread_mutex_unlock(&mu);
-        if (busy) {
-          play_event(PLAY_HTTP_FULL);
-          error_response(fd, 503);
-          close(fd);
-          continue;
-        }
-        Client *c = malloc(sizeof *c);
-        pthread_t th;
-        if (c) {
-          *c = (Client){fd, i == 1,
-                        i ? 0
-                          : ntohl(((struct sockaddr_in *)&a)->sin_addr.s_addr)};
-          if (!pthread_create(&th, &attr, client_thread, c))
-            continue;
-          free(c);
-        }
-        close(fd);
-        pthread_mutex_lock(&mu);
-        connections--;
-        pthread_mutex_unlock(&mu);
+        uint32_t ip = i ? 0 : ntohl(((struct sockaddr_in *)&a)->sin_addr.s_addr);
+        dispatch((Client){fd, i == 1, ip}, &attr);
       }
   }
   stopping = 1;
+#ifdef GW_POOL
+  pthread_mutex_lock(&mu);
+  pthread_cond_broadcast(&work);
+  pthread_mutex_unlock(&mu);
+#endif
+  request_refresh(); // Wake both schedulers for shutdown.
   for (int i = 0; i < 3; i++)
     close(fds[i].fd);
   unlink(cfg.control);

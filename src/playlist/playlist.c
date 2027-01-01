@@ -6,7 +6,8 @@ void playlist_get(int fd, bool v6) {
     error_response(fd, 503);
     return;
   }
-  if (needs_token(v6))
+  bool gated = needs_token(v6);
+  if (gated)
     fmt(token, sizeof token, "&token=%s", cfg.access_token);
   pthread_mutex_lock(&mu);
   uint32_t crc = state.guide_crc;
@@ -48,7 +49,7 @@ void playlist_get(int fd, bool v6) {
             "group-title=\"%s\"",
             r->id, *r->number ? r->number : r->id, r->name, r->group);
     char icon[URL_CAP + 512];
-    if (logo_address(icon, sizeof icon, host, r, needs_token(v6)) >= 0)
+    if (logo_address(icon, sizeof icon, host, r, gated) >= 0)
       fprintf(f, " tvg-logo=\"%s\"", icon);
     if (flags[i])
       fprintf(f,
@@ -96,11 +97,9 @@ int stream_url(const Channel *ch, const char *q, char *url, size_t len,
   bool has = query(q, "b", b, sizeof b);
   if (!has && ch->live)
     return fmt(url, len, "%s", ch->live) < 0 ? 400 : 200;
-  if (!ch->archive) {
-    if (archive_available(ch))
-      return archive_stream_url(ch, q, url, len, now);
+  if (!ch->archive && !archive_available(ch))
     return 404;
-  }
+  // Both replay providers share the same window and duration validation.
   time_t begin = has ? parse_time(b) : now - cfg.fallback_offset;
   if (begin < 0 || localstamp(begin, b))
     return 400;
@@ -117,6 +116,8 @@ int stream_url(const Channel *ch, const char *q, char *url, size_t len,
   time_t end = query(q, "e", e, sizeof e) ? parse_time(e) : begin + duration;
   if (end <= begin || end - begin > cfg.max_duration || localstamp(end, e))
     return 400;
+  if (!ch->archive)
+    return archive_stream_url(ch, begin, end, b, e, url, len);
   return fmt(url, len, "%s%cb=%s&e=%s&d=%ld", ch->archive,
              strchr(ch->archive, '?') ? '&' : '?', b, e,
              (long)(end - begin)) < 0

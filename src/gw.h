@@ -96,6 +96,9 @@ typedef struct {
 typedef struct {
   int n, catchup, refs, capacity;
   Channel *row;
+  // Row + 1, zero for an empty slot. Only published catalogues are indexed.
+  uint16_t numbers[2 * MAX_ROWS], ids[2 * MAX_ROWS];
+  bool indexed;
 } Catalog;
 typedef struct {
   int channels, catchup, logos, programmes, epg_channels, discovered, active,
@@ -141,6 +144,7 @@ int monitor_media(void);
 int build_catalog(bool cached);
 Catalog *catalog_acquire(void);
 void catalog_release(Catalog *c);
+int catalog_id(const Catalog *c, const char *id);
 const Channel *lookup(const Catalog *c, const char *no);
 bool assign_url(const char **dest, const char *value);
 int logo_address(char *out, size_t len, const char *host, const Channel *ch,

@@ -54,7 +54,29 @@ static Channel *append(Catalog *c) {
   return ch;
 }
 #endif
+// Load factor <= 1/2. Indices survive realloc and keep playlist order intact.
+static unsigned slot(const Catalog *c, const char *key, bool id) {
+  const uint16_t *index = id ? c->ids : c->numbers;
+  unsigned h = 0;
+  for (const unsigned char *p = (const unsigned char *)key; *p; p++)
+    h = h * 31 + *p;
+  h %= 2 * MAX_ROWS;
+  while (index[h]) {
+    const Channel *ch = &c->row[index[h] - 1];
+    if (!strcmp(id ? ch->id : ch->no, key))
+      break;
+    h = (h + 1) % (2 * MAX_ROWS);
+  }
+  return h;
+}
+int catalog_id(const Catalog *c, const char *id) {
+  return c->ids[slot(c, id, true)] - 1;
+}
 const Channel *lookup(const Catalog *c, const char *no) {
+  if (c && c->indexed) {
+    int row = c->numbers[slot(c, no, false)] - 1;
+    return row < 0 ? NULL : &c->row[row];
+  }
   for (int i = 0; c && i < c->n; i++)
     if (!strcmp(c->row[i].no, no))
       return &c->row[i];
@@ -302,11 +324,13 @@ int build_catalog(bool cached) {
   for (int i = 0; i < c->n; i++) {
     if (c->row[i].archive)
       c->catchup++;
-    for (int j = 0; j < i; j++)
-      if (!strcmp(c->row[i].no, c->row[j].no) ||
-          !strcmp(c->row[i].id, c->row[j].id))
-        goto fail;
+    unsigned a = slot(c, c->row[i].no, false);
+    unsigned b = slot(c, c->row[i].id, true);
+    if (c->numbers[a] || c->ids[b])
+      goto fail;
+    c->numbers[a] = c->ids[b] = i + 1;
   }
+  c->indexed = true;
   time_t stamp = cached ? 0 : time(NULL);
 #ifdef GW_TEST_FEED
   if (pending) {

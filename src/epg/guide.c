@@ -491,7 +491,6 @@ static int emit(Output *out, const char *s, size_t n) {
 }
 static int render_guide(Output *out, gzFile f, const char *host,
                         const Catalog *list, bool v6) {
-  int n = list->n;
   const Channel *rows = list->row;
   // Preserve the XML verbatim except for channel icons. Tags may span
   // lines, and compact XMLTV often contains multiple channels per line.
@@ -530,12 +529,11 @@ static int render_guide(Output *out, gzFile f, const char *host,
         char *id = strstr(tag, " id=\"");
         if (id) {
           id += 5;
-          size_t k = strcspn(id, "\"");
-          for (int i = 0; i < n; i++)
-            if (strlen(rows[i].id) == k && !memcmp(rows[i].id, id, k)) {
-              current = i;
-              break;
-            }
+          char *quote = id + strcspn(id, "\"");
+          char saved = *quote;
+          *quote = 0;
+          current = catalog_id(list, id);
+          *quote = saved;
         }
         *end = '>';
       } else if (!strncmp(tag, "</channel>", 10))

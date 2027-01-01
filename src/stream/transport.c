@@ -5,6 +5,9 @@ typedef struct {
   FILE *fp;
   long long left;
   bool chunks, local;
+#ifdef GW_HANDOFF
+  bool direct;
+#endif
   int viewer_plus_one;
   int64_t deadline;
   size_t chunk_left;
@@ -170,6 +173,9 @@ static int open_source(const char *input, Source *s) {
     }
     loc[0] = 0;
     s->left = -1;
+#ifdef GW_HANDOFF
+    s->direct = false;
+#endif
     s->chunks = false;
     s->chunk_left = 0;
     bool complete = false;
@@ -178,6 +184,10 @@ static int open_source(const char *input, Source *s) {
         complete = true;
         break;
       }
+#ifdef GW_HANDOFF
+      if (s->local && !strcmp(line, "X-Gateway-Handoff: 1\r\n"))
+        s->direct = true;
+#endif
       if (!strncasecmp(line, "Location:", 9))
         fmt(loc, sizeof loc, "%s", trim(line + 9));
       if (!strncasecmp(line, "Content-Length:", 15))
@@ -335,6 +345,79 @@ done:
 }
 #endif
 
+#ifdef GW_HANDOFF
+// After first-TS validation offer the TCP socket and a private control pair.
+// The worker closes the old stream and waits for A before its first TCP
+// write. Until EOF we still forward *all* queued data, including on peers
+// that ignore the offer. Never replay bytes after ownership changes.
+static bool direct_stream(int media, int viewer, char *buf, size_t cap) {
+  int pair[2];
+  if (socketpair(AF_UNIX, SOCK_STREAM, 0, pair))
+    return false;
+  for (int i = 0; i < 2; i++)
+    fcntl(pair[i], F_SETFD, FD_CLOEXEC);
+  int fds[] = {viewer, pair[1]};
+  union { struct cmsghdr align; char buf[CMSG_SPACE(sizeof fds)]; } ancillary = {0};
+  struct iovec iov = {(void *)"V", 1};
+  struct msghdr msg = {.msg_iov = &iov, .msg_iovlen = 1,
+                       .msg_control = ancillary.buf, .msg_controllen = sizeof ancillary.buf};
+  struct cmsghdr *h = CMSG_FIRSTHDR(&msg);
+  h->cmsg_level = SOL_SOCKET;
+  h->cmsg_type = SCM_RIGHTS;
+  h->cmsg_len = CMSG_LEN(sizeof fds);
+  memcpy(CMSG_DATA(h), fds, sizeof fds);
+  ssize_t sent = sendmsg(media, &msg, 0);
+  int control = pair[0];
+  if (sent != 1) {
+    note("media handoff unavailable, retaining relay");
+    close(pair[1]);
+    close(control);
+    return false;
+  }
+  for (;;) {
+    ssize_t n = read(media, buf, cap);
+    if (n < 0 && errno == EINTR)
+      continue;
+    if (!n)
+      break;
+    if (n < 0 || stopping || write_all(viewer, buf, n)) {
+      note("media handoff cancelled during drain");
+      goto done;
+    }
+  }
+  struct timeval timeout = {.tv_sec = 5};
+  setsockopt(control, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof timeout);
+  // Keep the sent endpoint open until the receiver confirms ownership.
+  // Early close can produce EV_EOF on Darwin during concurrent transfers.
+  char ack;
+  if (write_all(control, "A", 1) || read(control, &ack, 1) != 1 || ack != 'D') {
+    note("media handoff not acknowledged");
+    goto done;
+  }
+#ifdef GW_TEST_FEED
+  note("media handoff acknowledged");
+#endif
+  close(pair[1]);
+  pair[1] = -1;
+  uint64_t stats[4];
+  while (!stopping) {
+    ssize_t n = recv(control, stats, sizeof stats, MSG_WAITALL);
+    if (n < 0 && errno == EINTR)
+      continue;
+    if (n != sizeof stats)
+      break;
+#if defined(__APPLE__) && !defined(GW_HEADLESS)
+    play_direct(stats);
+#endif
+  }
+done:
+  if (pair[1] >= 0)
+    close(pair[1]);
+  close(control);
+  return true;
+}
+#endif
+
 int relay(int fd, const char *url) {
   bool multicast = !strncmp(url, "rtp://", 6);
   Source s = {0};
@@ -409,6 +492,13 @@ int relay(int fd, const char *url) {
   memcpy(buf, head, prefix);
   if (!write_all(fd, buf, prefix + n)) {
     play_first(retried);
+#ifdef GW_HANDOFF
+    if (s.local && s.direct && !s.chunks && s.left < 0 &&
+        direct_stream(fileno(s.fp), fd, buf, sizeof buf)) {
+      fclose(s.fp);
+      return 0;
+    }
+#endif
 #ifdef __linux__
     if (s.local && !s.chunks && s.left < 0 &&
         relay_local_splice(fd, fileno(s.fp))) {
@@ -417,12 +507,12 @@ int relay(int fd, const char *url) {
     }
 #endif
     while (!stopping && (n = source_read(&s, buf, sizeof buf - prefix)) > 0) {
-#ifdef __APPLE__
+#if defined(__APPLE__) && !defined(GW_HEADLESS)
       int64_t before = elapsed_ms();
 #endif
       if (write_all(fd, buf, (size_t)n))
         break;
-#ifdef __APPLE__
+#if defined(__APPLE__) && !defined(GW_HEADLESS)
       play_write((size_t)n, before);
 #endif
     }
@@ -454,15 +544,17 @@ int fetch_bytes(const char *url, unsigned char **out, size_t limit,
       code = source_read(&s, &tail, 1) == 0 ? 200 : 413;
       break;
     }
-    if (*len == cap)
-      cap = cap * 2 > limit ? limit : cap * 2;
-    unsigned char *buf = realloc(*out, cap);
-    if (!buf) {
-      code = 503;
-      break;
+    if (!*out || *len == cap) {
+      if (*out)
+        cap = cap > limit / 2 ? limit : cap * 2;
+      unsigned char *buf = realloc(*out, cap);
+      if (!buf) {
+        code = 503;
+        break;
+      }
+      *out = buf;
     }
-    *out = buf;
-    ssize_t n = source_read(&s, buf + *len, cap - *len);
+    ssize_t n = source_read(&s, *out + *len, cap - *len);
     if (n <= 0) {
       code = n < 0 ? 502 : 200;
       break;

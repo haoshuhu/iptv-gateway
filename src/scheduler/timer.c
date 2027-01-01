@@ -1,8 +1,10 @@
 #include "gw.h"
 static unsigned generation;
+static pthread_cond_t wake = PTHREAD_COND_INITIALIZER;
 void request_refresh(void) {
   pthread_mutex_lock(&mu);
   generation++;
+  pthread_cond_broadcast(&wake);
   pthread_mutex_unlock(&mu);
 }
 int source_delay(int code) {
@@ -110,7 +112,12 @@ void *scheduler(void *arg) {
                            : "playlist unavailable, keeping last snapshot");
       }
     }
-    sleep(1);
+    pthread_mutex_lock(&mu);
+    if (!stopping && generation == handled) {
+      struct timespec until = {.tv_sec = due};
+      pthread_cond_timedwait(&wake, &mu, &until);
+    }
+    pthread_mutex_unlock(&mu);
   }
   return NULL;
 }
