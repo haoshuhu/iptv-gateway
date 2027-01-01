@@ -2,7 +2,7 @@
 
 想看天津卫视正在播的节目，直接选台。错过了昨晚的新闻，翻到昨天的节目单，点开就能回看。把网关装在家里常开的电脑或路由器上，电视、手机用支持 M3U 和回看的播放器订阅即可。
 
-**v1.2.8**　[下载安装包](https://github.com/haoshuhu/iptv-gateway/releases/tag/v1.2.8) · [查看本版源码](https://github.com/haoshuhu/iptv-gateway/tree/v1.2.8) · [从零看懂工作原理](docs/IPTV-TECH-SHARE.md) · [实测结果](docs/IPTV-TECH-SHARE.md#第四部分-实际测到了什么) · [每个文件的用途](docs/IPTV-TECH-SHARE.md#第五部分-工程文件与编译产物)
+**v1.2.8**　[下载安装包](https://github.com/haoshuhu/iptv-gateway/releases/tag/v1.2.8) · [查看本版源码](https://github.com/haoshuhu/iptv-gateway/tree/v1.2.8) · [技术文档详细目录](docs/IPTV-TECH-SHARE.md#详细目录) · [直播与回看故障排查](docs/IPTV-TECH-SHARE.md#第四部分-直播与回看故障排查) · [每个文件的用途](docs/IPTV-TECH-SHARE.md#第五部分-工程文件与编译产物)
 
 ## 先看家里能不能用
 
@@ -15,7 +15,7 @@
 ### 1. 下载安装包，或自己编译
 
 - **Mac** 用 M 系列芯片选 `macos-arm64`，Intel 选 `macos-amd64`。**Linux** 按处理器选 `linux-arm64` 或 `linux-amd64`。
-- **OpenWrt** 的 K2P B1 用 128 MiB 档静态包，小米路由 mini 用 64 MiB 档 IPK。请直接按[路由器安装步骤](docs/IPTV-TECH-SHARE.md#openwrt-路由器)操作。选包先看芯片和系统，内存档影响默认配置和节目单缓存。K2P 兼做主路由时建议先开一路。
+- **OpenWrt** 的 K2P B1 用 128 MiB 档静态包，小米路由 mini 用 64 MiB 档 IPK。请直接按[路由器安装步骤](docs/IPTV-TECH-SHARE.md#79-openwrt-路由器)操作。选包先看芯片和系统，内存档影响默认配置和节目单缓存。K2P 兼做主路由时建议先开一路。
 
 想自己编译，直接看[各平台的编译命令](#从源码编译)。Mac 和 Linux 用户在解压目录或编译出的成品目录打开终端，应该能看到 `bin`。里面的两个程序要放在一起。
 
@@ -60,7 +60,7 @@ host4=192.168.18.200
 lan=192.168.18.0/24
 ```
 
-重新执行 `check` 和 `start`。电视用 `http://192.168.18.200:31090/playlist.m3u`，电脑仍能用 `127.0.0.1`。已经交给系统托管的网关，请用[对应的服务命令](docs/IPTV-TECH-SHARE.md#配置完成后怎么管理)停启。`refresh` 只安排更新频道表和节目单。
+重新执行 `check` 和 `start`。电视用 `http://192.168.18.200:31090/playlist.m3u`，电脑仍能用 `127.0.0.1`。已经交给系统托管的网关，请用[对应的服务命令](docs/IPTV-TECH-SHARE.md#77-配置完成后怎么管理)停启。`refresh` 只安排更新频道表和节目单。
 
 ## 公网访问、域名和端口转发
 
@@ -73,9 +73,9 @@ lan=192.168.18.0/24
 | IPv4 入口，例如 `127.0.0.1:31090` | `public_base4=https://tv.example.org:35443` |
 | IPv6 入口，例如 `[::1]:31096` | `public_base6=https://tv.example.org:35443` |
 
-把域名和外部端口换成自己的。配置值只写到域名或端口，末尾不加 `/`。检查配置并重启网关后，播放器订阅地址才加上路径和令牌，例如 `https://tv.example.org:35443/playlist.m3u?token=YOUR_TOKEN`。[地址格式和长度限制](docs/IPTV-TECH-SHARE.md#外部访问地址怎么填最长能写多少)
+把域名和外部端口换成自己的。配置值只写到域名或端口，末尾不加 `/`。检查配置并重启网关后，播放器订阅地址才加上路径和令牌，例如 `https://tv.example.org:35443/playlist.m3u?token=YOUR_TOKEN`。[地址格式和长度限制](docs/IPTV-TECH-SHARE.md#82-外部访问地址怎么填最长能写多少)
 
-[本机、局域网、公网 IP 和域名的完整示例](docs/IPTV-TECH-SHARE.md#电脑上能看换成客厅电视或外面的手机地址怎么填) · [IPv6 地址怎么选](docs/IPTV-TECH-SHARE.md#ipv6-地址这么长后半截还要再写一次吗)
+[本机、局域网、公网 IP 和域名的完整示例](docs/IPTV-TECH-SHARE.md#710-电脑上能看换成客厅电视或外面的手机地址怎么填) · [IPv6 地址怎么选](docs/IPTV-TECH-SHARE.md#7106-ipv6-地址这么长后半截还要再写一次吗)
 
 ## 从源码编译
 
@@ -86,7 +86,7 @@ git clone --branch v1.2.8 --recurse-submodules https://github.com/haoshuhu/iptv-
 cd iptv-gateway
 ```
 
-**Mac 和 Linux 本机编译**　准备 Git、C11 编译器、CMake 3.20+、Make、patch、Python 3.10+ 和 OpenSSL 命令行。M 系列、Intel、Linux ARM64 和 x86-64 都可以用同一条命令。测试通过后进入 [`dist` 下对应的目录](docs/IPTV-TECH-SHARE.md#成品目录与内存档)，回到[第一步](#1-下载安装包或自己编译)执行 `init`。
+**Mac 和 Linux 本机编译**　准备 Git、C11 编译器、CMake 3.20+、Make、patch、Python 3.10+ 和 OpenSSL 命令行。M 系列、Intel、Linux ARM64 和 x86-64 都可以用同一条命令。测试通过后进入 [`dist` 下对应的目录](docs/IPTV-TECH-SHARE.md#115-成品目录与内存档)，回到[第一步](#1-下载安装包或自己编译)执行 `init`。
 
 ```sh
 JOBS=2 tools/build.sh
@@ -108,10 +108,10 @@ tools/linux.sh arm64
 
 `JOBS=2` 只管编译时同时做几件事。想让家里的电视最多同时看两路，改设备上 `defaults.conf` 里的 `clients=2`，重启即可。K2P 兼做主路由或小米 mini 初次试用，建议从 `clients=1`、`workers=1` 开始。K2P 另有 `tools/openwrt.sh --aggressive k2pb1` 供对比，模拟测试中的收益随码率变化，日常先用常规包。
 
-[在 M 系列 Mac 上编 Intel 版](docs/IPTV-TECH-SHARE.md#用-m-系列-mac-编译-intel-版) · [其他 OpenWrt 芯片](docs/IPTV-TECH-SHARE.md#用-docker-编译-linux-和-openwrt) · [哪些优化需要重新编译](docs/IPTV-TECH-SHARE.md#改配置还是重新编译) · [各平台的配置示例](docs/IPTV-TECH-SHARE.md#家里只看一两台电视配置怎么调) · [设置自动启动](docs/IPTV-TECH-SHARE.md#配置完成后怎么管理)
+[在 M 系列 Mac 上编 Intel 版](docs/IPTV-TECH-SHARE.md#72-用-m-系列-mac-编译-intel-版) · [其他 OpenWrt 芯片](docs/IPTV-TECH-SHARE.md#73-用-docker-编译-linux-和-openwrt) · [哪些优化需要重新编译](docs/IPTV-TECH-SHARE.md#74-改配置还是重新编译) · [各平台的配置示例](docs/IPTV-TECH-SHARE.md#75-家里只看一两台电视配置怎么调) · [设置自动启动](docs/IPTV-TECH-SHARE.md#77-配置完成后怎么管理)
 
 ## 播不出来，先看哪里？
 
-- **连订阅都打不开**　在解压目录执行 `./bin/iptv-gateway status`，OpenWrt 上执行 `iptv-gateway status`。打开输出里的 `diagnostics_url`。首次登录失败时，这个地址使用临时端口。看到 `70116206`「您的用户帐号或密码不正确」，请核对 `user.conf` 中的 `user_id` 和 `des_key`。[鉴权报错对照表](docs/IPTV-TECH-SHARE.md#诊断页上的鉴权错误怎么看)
-- **有台名，点进去没画面**　在网关电脑打开 `http://127.0.0.1:31090/diagnostics`，端口换成自己的 `port4`。页面只接受本机 IPv4 回环访问。[路由器怎么查、503 怎么看](docs/IPTV-TECH-SHARE.md#换台卡住时怎么查播放记录)
+- **连订阅都打不开**　在解压目录执行 `./bin/iptv-gateway status`，OpenWrt 上执行 `iptv-gateway status`。打开输出里的 `diagnostics_url`。首次登录失败时，这个地址使用临时端口。看到 `70116206`「您的用户帐号或密码不正确」，请核对 `user.conf` 中的 `user_id` 和 `des_key`。[鉴权报错对照表](docs/IPTV-TECH-SHARE.md#362-诊断页上的鉴权错误怎么看)
+- **有台名，点进去没画面**　在网关电脑打开 `http://127.0.0.1:31090/diagnostics`，端口换成自己的 `port4`。页面只接受本机 IPv4 回环访问。[路由器怎么查、503 怎么看](docs/IPTV-TECH-SHARE.md#94-换台卡住时怎么查播放记录)
 - **直播正常，回看不见了**　核对 `auth`、`archive_status` 和 `catchup`，等回看目录恢复后重新加载订阅。[一个台为什么有回看标记](docs/IPTV-TECH-SHARE.md#41-一个台为什么有回看标记)
