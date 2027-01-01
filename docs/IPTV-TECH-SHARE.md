@@ -1101,7 +1101,7 @@ grep '^clients=' build/compact/example/defaults.conf
 
 OpenWrt 默认把节目单、媒体临时配置和管理套接字放在 `/tmp/iptv-gateway/`。需要维护业务资料时编辑 `/etc/iptv-gateway/user.conf`。
 
-对应代码见 [main.c · main L109–152](../src/main.c#L109-L152) · [config.c · configure L346–451](../src/config/config.c#L346-L451) · [deploy/macos/service.py L19–31](../deploy/macos/service.py#L19-L31) · [deploy/linux/iptv-gateway.service L7](../deploy/linux/iptv-gateway.service#L7) · [deploy/openwrt/iptv-gateway.init L5–12](../deploy/openwrt/iptv-gateway.init#L5-L12)。
+对应代码见 [main.c · main L109–152](../src/main.c#L109-L152) · [config.c · configure L346–451](../src/config/config.c#L346-L451) · [deploy/macos/service.py L28–38](../deploy/macos/service.py#L28-L38) · [deploy/linux/iptv-gateway.service L7](../deploy/linux/iptv-gateway.service#L7) · [deploy/openwrt/iptv-gateway.init L5–12](../deploy/openwrt/iptv-gateway.init#L5-L12)。
 
 #### 7.7 配置完成后怎么管理
 
@@ -1142,7 +1142,7 @@ python3 deploy/macos/service.py status
 
 日常停启用同一脚本的 `stop`、`start` 或 `restart`。`uninstall` 会移除启动项和安装的程序，保留配置。只装一套就不用加 `--profile tj`。它用来再装一套独立服务，目录、端口和配置都要分开。安装脚本等了一分钟还没看到就绪提示，先查 `status` 和日志，首次整理节目单也需要时间。
 
-对应代码见 [service.py · start L49–68](../deploy/macos/service.py#L49-L68) · [service.py · main L78–135](../deploy/macos/service.py#L78-L135)。
+对应代码见 [service.py · start L56–75](../deploy/macos/service.py#L56-L75) · [service.py · main L144–176](../deploy/macos/service.py#L144-L176)。
 
 ##### 7.8.2 Linux 用 systemd 管理用户服务
 
@@ -1743,7 +1743,7 @@ tv-recorder 同时录制 301 和 658 回看，耗时 21.89 秒，两个文件均
 
 需要重跑时在仓库根目录执行 `tools/build.sh`。路由器限额测试另跑 `tools/router-test.sh arm64 64` 和 `tools/router-test.sh arm64 128`。这两项需要对应架构的 Docker 构建镜像，不在上面的四组测试里。
 
-对应代码见 [CMakeLists.txt L108–136](../CMakeLists.txt#L108-L136) · [unit.c · main L75–231](../tests/unit.c#L75-L231) · [tests/acceptance.py L1–123](../tests/acceptance.py#L1-L123) · [integration.py · main L190–793](../tests/integration.py#L190-L793) · [auth_protocol.py · main L249–448](../tests/auth_protocol.py#L249-L448)。
+对应代码见 [CMakeLists.txt L108–136](../CMakeLists.txt#L108-L136) · [unit.c · main L75–231](../tests/unit.c#L75-L231) · [tests/acceptance.py L1–183](../tests/acceptance.py#L1-L183) · [integration.py · main L190–793](../tests/integration.py#L190-L793) · [auth_protocol.py · main L249–448](../tests/auth_protocol.py#L249-L448)。
 
 #### 10.5 开发者参考，起播时间与 CPU 开销
 

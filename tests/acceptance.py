@@ -5,6 +5,8 @@ import datetime as dt
 import gzip
 import io
 import json
+import runpy
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -16,6 +18,64 @@ from router import process_pss
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 import verify
+
+
+class MacUpgrade(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = Path(tmp.name)
+        service = Path(__file__).resolve().parents[1] / "deploy/macos/service.py"
+        with patch.object(sys, "argv", [str(service), "preflight"]), patch.object(
+            Path, "home", return_value=root
+        ):
+            self.ns = runpy.run_path(str(service))["main"].__globals__
+        self.ns["source"] = root / "source"
+        self.stage = root / "stage"
+        for directory in (self.stage, self.ns["install"], self.ns["source"], self.ns["config"]):
+            directory.mkdir(parents=True)
+        for name in self.ns["names"]:
+            (self.ns["source"] / name).write_bytes(b"new")
+            (self.ns["install"] / name).write_bytes(b"old")
+
+    def test_changed_adhoc_stops_before_service_operations(self):
+        with patch.dict(self.ns, verify=lambda *_: None, requirement=lambda _: "cdhash H"):
+            with self.assertRaisesRegex(SystemExit, "临时签名"):
+                self.ns["prepare"](self.stage)
+        self.assertEqual(self.ns["exe"].read_bytes(), b"old")
+
+    def test_enrollment_then_reuse_for_both_binaries(self):
+        pin = "AB" * 20
+        self.ns["options"].enroll = pin
+        rule = f'identifier "local.iptv-gateway.iptv-gateway" and certificate leaf = H"{pin}"'
+        with patch("subprocess.run", return_value=subprocess.CompletedProcess([], 0)) as run, \
+                patch.dict(self.ns, loaded=lambda: True, stop=lambda: None, start=lambda: None,
+                           requirement=lambda _: rule), contextlib.redirect_stdout(io.StringIO()):
+            self.ns["prepare"](self.stage)
+            self.ns["install_staged"](self.stage, "install")
+            self.assertEqual(self.ns["signer"].read_text().strip(), pin)
+            self.ns["options"].enroll = None
+            run.reset_mock()
+            self.ns["prepare"](self.stage)
+            commands = [call.args[0] for call in run.call_args_list]
+            signs = [cmd for cmd in commands if "--sign" in cmd]
+            self.assertEqual(len(signs), 2)
+            self.assertTrue(all(pin in cmd for cmd in signs))
+            self.assertIn("-r=designated => " + rule, signs[0])
+            self.assertTrue(any("-R=" + rule in cmd and cmd[-1] == self.ns["exe"]
+                                for cmd in commands))
+            (self.stage / "iptv-gateway").write_bytes(b"next")
+            self.ns["install_staged"](self.stage, "preflight")
+            self.assertEqual(self.ns["exe"].read_bytes(), b"new")
+
+    def test_mismatched_requirement_is_rejected(self):
+        def fake_run(cmd, **kwargs):
+            return subprocess.CompletedProcess(cmd, int("-R=old-rule" in cmd))
+        with patch("subprocess.run", side_effect=fake_run), patch.dict(
+            self.ns, requirement=lambda _: "old-rule"
+        ), self.assertRaisesRegex(SystemExit, "不匹配"):
+            self.ns["prepare"](self.stage)
+        self.assertEqual(self.ns["exe"].read_bytes(), b"old")
 
 
 class Acceptance(unittest.TestCase):
