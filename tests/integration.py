@@ -230,6 +230,7 @@ def main():
             assert old_profile.returncode and "用户配置缺项".encode() in old_profile.stderr
             cfg_path = bare / "defaults.conf"
             stock = settings(cfg_path)
+            assert stock["access4"] == stock["access6"] == "open"
             assert not ({"catalogue", "playlist", "xmltv", "channels", "source_retry"} & stock.keys())
             assert stock["runtime"] == "auto" and stock["channel_numbers"] == "builtin"
             (bare / "user.conf").write_text("".join(f"{k}={v}\n" for k, v in AUTH_DEFAULT.items()))
@@ -238,6 +239,10 @@ def main():
                 ("", True), ("channel_numbers=301:801", True),
                 ("channel_numbers=658:9001,301:000", True),
                 ("channel_numbers=301:002", False),
+                ("diagnostics=public", False), ("diagnostics=", False),
+                ("access4=invalid", False), ("access6=", False),
+                ("public_base4=http://tv.example.org:45190", True),
+                ("public_base6=http://[2001:db8::47]:35443", True),
                 ("public_base4=https://203.0.113.18:35443", True),
                 ("public_base4=https://tv.example.org:35443", True),
                 ("public_base6=https://[2001:db8::47]:35443", True),
@@ -280,6 +285,7 @@ def main():
                 operator_retry=4,
                 epg_retry=2,
                 clients=80,
+                access6="token",
             ),
             dict(playlist=base + "/feed", xmltv=base + "/xml"),
         )
@@ -453,9 +459,12 @@ def main():
                         clients.append((c, r))
                     assert health()["active"] == n
                 get("127.0.0.1", v4, "/tv?ch=7", expect=503)
-                page = get("127.0.0.1", v4, "/diagnostics").decode()
-                assert "总路数已满 <b>1</b>" in page and "正在播放" in page
-                assert "token=" not in page and "TEST-USER" not in page
+                if os.getenv("GW_EXPECT_HEADLESS"):
+                    get("127.0.0.1", v4, "/diagnostics", expect=404)
+                else:
+                    page = get("127.0.0.1", v4, "/diagnostics").decode()
+                    assert "总路数已满 <b>1</b>" in page and "正在播放" in page
+                    assert "token=" not in page and "TEST-USER" not in page
                 get("::1", v6, "/diagnostics", expect=403)
                 print("PASS: 1, 8, 32, 64, 80 held streams, 81st rejected")
             finally:
@@ -516,6 +525,53 @@ def main():
         srv.code = 200
         private = root / "defaults.conf"
         default = private.read_text()
+        for rate, resource in [(64, "/epgiptv.xml"), (1, "/epgiptv.gz")]:
+            private.write_text(default + f"epg_rate_kib={rate}\n")
+            with running(exe, root):
+                wait_for(lambda: health()["ok"])
+                def download(_):
+                    return get("127.0.0.1", v4, resource)
+                start = time.monotonic()
+                with ThreadPoolExecutor(2) as pool:
+                    downloads = list(pool.map(download, range(2)))
+                elapsed = time.monotonic() - start
+                assert downloads[0] == downloads[1]
+                payload = gzip.decompress(downloads[0]) if rate == 1 else downloads[0]
+                assert ET.fromstring(payload).tag == "tv"
+                target = sum(map(len, downloads)) / (rate * 1024)
+                assert target > 0.2 and target - 0.06 <= elapsed < target + 2, (elapsed, target)
+                assert health()["active"] == 0
+                print(f"PASS: {resource} two downloads in {elapsed:.2f}s, budget {target:.2f}s")
+        for mode in ("off", "lan"):
+            private.write_text(default + f"diagnostics={mode}\n")
+            with running(exe, root):
+                wait_for(lambda: health()["ok"])
+                disabled = mode == "off" or os.getenv("GW_EXPECT_HEADLESS")
+                get("127.0.0.1", v4, "/diagnostics", expect=404 if disabled else 200)
+                assert bool(json.loads(cmd("status").stdout)["diagnostics_url"]) == (not disabled)
+                c = http.client.HTTPConnection("127.0.0.1", v4, timeout=5)
+                c.request("GET", "/diagnostics", headers={"Host": "outside.example.org"})
+                assert c.getresponse().status == (404 if mode == "off" else 403)
+                c.close()
+        # Old profiles must not silently open IPv6 on upgrade.
+        legacy = re.sub(r"(?m)^access[46]=.*\n", "", default)
+        private.write_text(legacy)
+        with running(exe, root):
+            wait_for(lambda: health()["ok"])
+            get("::1", v6, "/playlist.m3u", expect=401)
+        private.write_text(legacy + "access4=wan_token\naccess6=open\n"
+                           "public_base4=http://outside.example.org:45190\n"
+                           "public_base6=http://[2001:db8::1]:45196\n")
+        with running(exe, root):
+            wait_for(lambda: health()["ok"])
+            local = get("127.0.0.1", v4, "/playlist.m3u")
+            assert b"outside.example.org" not in local and b"token=" not in local
+            assert f"http://127.0.0.1:{v4}/tv?".encode() in local
+            six = get("::1", v6, "/playlist.m3u")
+            assert b"http://[2001:db8::1]:45196/tv6?" in six and b"token=" not in six
+            get("::1", v6, "/diagnostics", expect=403)
+            for host, portnum in [("127.0.0.1", v4), ("::1", v6)]:
+                assert b"token=" not in gzip.decompress(get(host, portnum, "/epgiptv.gz"))
         private.write_text(re.sub(r"(?m)^logo_max_bytes=\d+$", "logo_max_bytes=65536", default))
         with running(exe, root):
             wait_for(lambda: health()["ok"])
@@ -526,7 +582,7 @@ def main():
             "https://x.invalid/path",
             "https://x.invalid:65536",
             "https://a@b.invalid",
-            "http://demo.invalid",
+            "ftp://demo.invalid",
             "https://demo.invalid?x=y",
         ]:
             private.write_text(default + "public_base4=" + bad + "\n")
@@ -538,7 +594,7 @@ def main():
             forward(root, 6, v6) as (base6, check6),
         ):
             private.write_text(
-                default + f"public_base4={base4}\npublic_base6={base6}\n"
+                default + f"access4=token\npublic_base4={base4}\npublic_base6={base6}\n"
             )
             cmd("check")
             with running(exe, root):

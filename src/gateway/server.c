@@ -49,10 +49,14 @@ static void health(int fd, bool http) {
       *out++ = *p;
     }
     *out = 0;
+    char url[64] = "";
+#ifndef GW_HEADLESS
+    if (diagnostics_port)
+      fmt(url, sizeof url, "http://127.0.0.1:%d/diagnostics", diagnostics_port);
+#endif
     fmt(local, sizeof local,
         ",\"auth_error_code\":\"%s\",\"auth_error_message\":\"%s\","
-        "\"diagnostics_url\":\"http://127.0.0.1:%d/diagnostics\"",
-        h.auth_error_code, message, diagnostics_port);
+        "\"diagnostics_url\":\"%s\"", h.auth_error_code, message, url);
   }
   time_t now = time(NULL);
   int n = fmt(
@@ -74,7 +78,7 @@ static void health(int fd, bool http) {
       h.source_fail, h.epg_fail, h.source_busy, h.epg_busy,
       h.synced ? (long)(now - h.synced) : -1L,
       h.epg_at ? (long)(now - h.epg_at) : -1L, (long)(now - h.started),
-      h.v6_listening && origin(true, host, sizeof host) >= 0 ? "true" : "false",
+      h.v6_listening && origin(true, playback_access(true, 0), host, sizeof host) >= 0 ? "true" : "false",
       source_archive_status(&h), auth_state_name(h.auth_state),
       h.auth_ready ? "true" : "false",
       h.auth_since ? (int)(now - h.auth_since) : -1, h.auth_checks,
@@ -85,21 +89,45 @@ static void health(int fd, bool http) {
   else
     write_all(fd, b, n);
 }
-static bool local_host(const char *headers) {
+static bool diagnostic_host(const char *headers, bool loopback) {
+  const char *end = strstr(headers, "\r\n\r\n");
   const char *host = strcasestr(headers, "\r\nHost:");
-  if (!host)
+  if (!end || !host || host >= end)
     return false;
   host += 7;
-  while (*host == ' ' || *host == '\t')
-    host++;
-  if (strncmp(host, "127.0.0.1", 9) && strncasecmp(host, "localhost", 9))
+  const char *again = strcasestr(host, "\r\nHost:");
+  if (again && again < end)
     return false;
-  host += 9;
+  host += strspn(host, " \t");
+  if (loopback) {
+    if (strncmp(host, "127.0.0.1", 9) && strncasecmp(host, "localhost", 9))
+      return false;
+    host += 9;
+  } else {
+    size_t n = strlen(cfg.host4);
+    if (strncmp(host, cfg.host4, n))
+      return false;
+    host += n;
+  }
   if (*host == ':') {
     host++;
-    host += strspn(host, "0123456789");
-  }
+    size_t digits = strspn(host, "0123456789");
+    if (!digits || digits > 5 || (!loopback && atoi(host) != cfg.port4))
+      return false;
+    host += digits;
+  } else if (!loopback && cfg.port4 != 80)
+    return false;
   return !strncmp(host, "\r\n", 2);
+}
+
+bool diagnostics_allowed(bool v6, uint32_t peer, const char *headers,
+                         bool temporary) {
+  if (v6 || !strcmp(cfg.diagnostics, "off"))
+    return false;
+  if (peer == INADDR_LOOPBACK)
+    return diagnostic_host(headers, true);
+  return !temporary && !strcmp(cfg.diagnostics, "lan") &&
+         (peer & cfg.mask) == cfg.network && diagnostic_host(headers, false);
 }
 
 static void handle(int fd, bool v6, uint32_t peer, bool diagnostics_only) {
@@ -130,10 +158,10 @@ static void handle(int fd, bool v6, uint32_t peer, bool diagnostics_only) {
   else
     q = "";
   if (!strcmp(path, "/diagnostics")) {
-    if (!v6 && peer == INADDR_LOOPBACK && local_host(space + 1))
+    if (diagnostics_allowed(v6, peer, space + 1, diagnostics_only))
       dashboard(fd);
     else
-      error_response(fd, 403);
+      error_response(fd, !strcmp(cfg.diagnostics, "off") ? 404 : 403);
     return;
   }
   if (diagnostics_only) {
@@ -141,8 +169,14 @@ static void handle(int fd, bool v6, uint32_t peer, bool diagnostics_only) {
     return;
   }
   bool only6 = !strcmp(path, "/tv6") || !strcmp(path, "/playlist-v6.m3u");
-  if (!allowed(q, v6, peer) || (!v6 && only6 && !allowed(q, true, peer))) {
-    error_response(fd, (needs_token(v6) || only6) ? 401 : 403);
+  Access incoming = playback_access(v6, peer);
+  Access access = only6 ? playback_access(true, 0) : incoming;
+  if (incoming == DENIED) {
+    error_response(fd, 403);
+    return;
+  }
+  if ((incoming == TOKEN || access == TOKEN) && !valid_token(q)) {
+    error_response(fd, 401);
     return;
   }
   if (!strcmp(path, "/") || !strcmp(path, "/health") ||
@@ -151,11 +185,11 @@ static void handle(int fd, bool v6, uint32_t peer, bool diagnostics_only) {
   else if (!strcmp(path, "/playlist.m3u") ||
            !strcmp(path, "/playlist-v4.m3u") ||
            !strcmp(path, "/playlist-v6.m3u"))
-    playlist_get(fd, v6 || only6);
+    playlist_get(fd, v6 || only6, access);
   else if (!strcmp(path, "/epgiptv.gz") || !strcmp(path, "/epgiptv.xml.gz"))
-    guide_get(fd, true, v6, space + 1);
+    guide_get(fd, true, v6, access, space + 1);
   else if (!strcmp(path, "/epgiptv.xml"))
-    guide_get(fd, false, v6, NULL);
+    guide_get(fd, false, v6, access, NULL);
   else if (!strncmp(path, "/logo/", 6)) {
     char *no = path + 6;
     char *dot = strrchr(no, '.');
@@ -220,15 +254,78 @@ static void handle(int fd, bool v6, uint32_t peer, bool diagnostics_only) {
   } else
     error_response(fd, 404);
 }
+#ifdef GW_POOL
+// Hand work only to threads already waiting. Long-lived streams cannot
+// occupy a fixed pool and starve status, playlist or control requests.
+enum { SPARES = 4 };
+static Client pending[SPARES];
+static int waiting, queued, next_client;
+static pthread_cond_t work = PTHREAD_COND_INITIALIZER;
+#endif
+
 static void *client_thread(void *arg) {
   Client c = *(Client *)arg;
   free(arg);
-  handle(c.fd, c.v6, c.ip, false);
-  close(c.fd);
+  for (;;) {
+    handle(c.fd, c.v6, c.ip, false);
+    close(c.fd);
+    pthread_mutex_lock(&mu);
+    connections--;
+#ifdef GW_POOL
+    if (!stopping && waiting < SPARES) {
+      struct timespec until;
+      clock_gettime(CLOCK_REALTIME, &until);
+      until.tv_sec += 30;
+      waiting++;
+      while (!queued && !stopping)
+        if (pthread_cond_timedwait(&work, &mu, &until))
+          break;
+      waiting--;
+      if (queued) {
+        c = pending[next_client];
+        next_client = (next_client + 1) % SPARES;
+        queued--;
+        pthread_mutex_unlock(&mu);
+        continue;
+      }
+    }
+#endif
+    pthread_mutex_unlock(&mu);
+    return NULL;
+  }
+}
+
+static void dispatch(Client client, const pthread_attr_t *attr) {
+  pthread_mutex_lock(&mu);
+  if (connections >= cfg.clients + cfg.aux_clients) {
+    pthread_mutex_unlock(&mu);
+    play_event(PLAY_HTTP_FULL);
+    error_response(client.fd, 503);
+    close(client.fd);
+    return;
+  }
+  connections++;
+#ifdef GW_POOL
+  if (queued < waiting) {
+    pending[(next_client + queued++) % SPARES] = client;
+    pthread_cond_signal(&work);
+    pthread_mutex_unlock(&mu);
+    return;
+  }
+#endif
+  pthread_mutex_unlock(&mu);
+  Client *c = malloc(sizeof *c);
+  pthread_t th;
+  if (c) {
+    *c = client;
+    if (!pthread_create(&th, attr, client_thread, c))
+      return;
+    free(c);
+  }
+  close(client.fd);
   pthread_mutex_lock(&mu);
   connections--;
   pthread_mutex_unlock(&mu);
-  return NULL;
 }
 static int listener(bool six, bool diagnostics_only) {
 #ifdef GW_TEST_AUTH
@@ -328,7 +425,11 @@ int control_request(const char *cmd) {
 static int wait_for_auth(int control_fd) {
   // Keep both player ports closed until login succeeds. Only local status
   // reports the temporary loopback address for the diagnostics page.
-  int diag = listener(false, true);
+#ifdef GW_HEADLESS
+  int diag = -1;
+#else
+  int diag = !strcmp(cfg.diagnostics, "off") ? -1 : listener(false, true);
+#endif
   struct pollfd p[] = {{control_fd, POLLIN, 0}, {diag, POLLIN, 0}};
   int result = 0;
   while (!stopping && !auth_ready()) {
@@ -395,7 +496,7 @@ int serve(void) {
   }
   // IPv6 is optional: an IPv4-only network or kernel must not stop the gateway.
   pthread_mutex_lock(&mu);
-  diagnostics_port = cfg.port4;
+  diagnostics_port = !strcmp(cfg.diagnostics, "off") ? 0 : cfg.port4;
   state.v6_listening = l6 >= 0;
   pthread_mutex_unlock(&mu);
   struct pollfd fds[3] = {{l4, POLLIN, 0}, {l6, POLLIN, 0}, {ctl, POLLIN, 0}};
@@ -452,34 +553,17 @@ int serve(void) {
           close(fd);
           continue;
         }
-        pthread_mutex_lock(&mu);
-        bool busy = connections >= cfg.clients + cfg.aux_clients;
-        if (!busy)
-          connections++;
-        pthread_mutex_unlock(&mu);
-        if (busy) {
-          play_event(PLAY_HTTP_FULL);
-          error_response(fd, 503);
-          close(fd);
-          continue;
-        }
-        Client *c = malloc(sizeof *c);
-        pthread_t th;
-        if (c) {
-          *c = (Client){fd, i == 1,
-                        i ? 0
-                          : ntohl(((struct sockaddr_in *)&a)->sin_addr.s_addr)};
-          if (!pthread_create(&th, &attr, client_thread, c))
-            continue;
-          free(c);
-        }
-        close(fd);
-        pthread_mutex_lock(&mu);
-        connections--;
-        pthread_mutex_unlock(&mu);
+        uint32_t ip = i ? 0 : ntohl(((struct sockaddr_in *)&a)->sin_addr.s_addr);
+        dispatch((Client){fd, i == 1, ip}, &attr);
       }
   }
   stopping = 1;
+#ifdef GW_POOL
+  pthread_mutex_lock(&mu);
+  pthread_cond_broadcast(&work);
+  pthread_mutex_unlock(&mu);
+#endif
+  request_refresh(); // Wake both schedulers for shutdown.
   for (int i = 0; i < 3; i++)
     close(fds[i].fd);
   unlink(cfg.control);

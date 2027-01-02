@@ -1,4 +1,5 @@
 #include "archive/auth.h"
+#include "gateway/diagnostics.h"
 #include "archive/catchup.h"
 #include "platform/platform.h"
 #undef NDEBUG
@@ -72,7 +73,43 @@ static void cold_join(void) {
   rmdir(dir);
   puts("PASS: immediate rejection and bounded cold multicast recovery");
 }
+// A retained channel detail or failed playback is not a listing decision.
+static void lineup_test(void) {
+  Catalog c = {.n = 10};
+  c.row = calloc(c.n, sizeof *c.row);
+  assert(c.row);
+  char info[1500] = "", mapping[256] = "", data[2500];
+  for (int i = 0; i < c.n; i++) {
+    snprintf(c.row[i].no, sizeof c.row[i].no, "%d", 100 + i);
+    strcpy(c.row[i].epgid, "demo");
+    snprintf(info + strlen(info), sizeof info - strlen(info),
+             "%s\"%d\":{\"vnum\":\"%d\",\"channelId\":\"demo\"}",
+             i ? "," : "", 100 + i, i);
+    snprintf(mapping + strlen(mapping), sizeof mapping - strlen(mapping),
+             "%s\"%d\":\"%d\"", i ? "," : "", i, 100 + i);
+  }
+  const char *full = "\"0\",\"1\",\"2\",\"3\",\"4\",\"5\",\"6\",\"7\",\"8\",\"9\"";
+  const char *less = full + 4;
+  const char *a[] = {less, less, full, full, full, full + 8};
+  const char *b[] = {full, less, less, full, full, full + 8};
+  unsigned rev[] = {1, 2, 3, 1, 4, 5};
+  unsigned expected[] = {0, 2, 2, 2, 4, 4};
+  for (int i = 0; i < 6; i++) {
+    int n = fmt(data, sizeof data,
+                "{\"channnelInfo\":{%s},\"vnumMap\":{%s},\"vnums\":[%s],"
+                "\"displayList\":[{\"vnums\":[%s]}],\"version\":\"%u\"}",
+                info, mapping, a[i], b[i], rev[i]);
+    assert(n > 0 && parse_index(&c, data, n) == 0);
+    assert(c.lineup_version == expected[i]);
+    assert(c.row[0].withdrawn == (expected[i] == 2));
+    for (int j = 1; j < c.n; j++)
+      assert(!c.row[j].withdrawn);
+  }
+  free(c.row);
+}
+
 int main(void) {
+  lineup_test();
   cold_join();
   char from[32], to[32];
   assert(archive_probe_window(1709222400, from, sizeof from, to, sizeof to));
@@ -87,11 +124,44 @@ int main(void) {
   tzset();
   cfg.network = 0xc0000200;
   cfg.mask = 0xffffff00;
-  assert(allowed("", false, 0x7f000001));
-  assert(allowed("", false, 0xc0000247));
-  assert(!allowed("", false, 0xc0000347));
-  strcpy(cfg.public_base4, "https://tv.example.org:35443");
-  assert(!allowed("", false, 0x7f000001));
+  strcpy(cfg.access4, "lan");
+  assert(playback_access(false, 0x7f000001) == DIRECT);
+  assert(playback_access(false, 0xc0000247) == DIRECT);
+  assert(playback_access(false, 0xc0000347) == DENIED);
+  strcpy(cfg.access4, "wan_token");
+  assert(playback_access(false, 0xc0000247) == LOCAL_DIRECT);
+  assert(playback_access(false, 0xc0000347) == TOKEN);
+  strcpy(cfg.public_base4, "http://tv.example.org:35443");
+  strcpy(cfg.host4, "192.0.2.10");
+  cfg.port4 = 31090;
+  char base[320];
+  const char *home = " HTTP/1.1\r\nHost: 192.0.2.10:31090\r\n\r\n";
+  const char *loop = " HTTP/1.1\r\nHost: localhost:18090\r\n\r\n";
+  strcpy(cfg.diagnostics, "local");
+  assert(diagnostics_allowed(false, INADDR_LOOPBACK, loop, true));
+  assert(!diagnostics_allowed(false, 0xc0000247, home, false));
+  strcpy(cfg.diagnostics, "lan");
+  assert(diagnostics_allowed(false, 0xc0000247, home, false));
+  assert(!diagnostics_allowed(false, 0xc0000247, home, true));
+  assert(!diagnostics_allowed(false, 0xc0000347, home, false));
+  assert(!diagnostics_allowed(false, 0xc0000247, loop, false));
+  assert(!diagnostics_allowed(true, 0xc0000247, home, false));
+  assert(!diagnostics_allowed(false, 0xc0000247,
+      " HTTP/1.1\r\nHost: 192.0.2.10:31090\r\nHost: other\r\n\r\n", false));
+  strcpy(cfg.diagnostics, "off");
+  assert(!diagnostics_allowed(false, INADDR_LOOPBACK, loop, false));
+  assert(origin(false, LOCAL_DIRECT, base, sizeof base) > 0);
+  assert(!strcmp(base, "http://192.0.2.10:31090"));
+  assert(origin(false, TOKEN, base, sizeof base) > 0);
+  assert(!strcmp(base, cfg.public_base4));
+  strcpy(cfg.access4, "open");
+  assert(playback_access(false, 0xc0000347) == DIRECT);
+  strcpy(cfg.access4, "token");
+  assert(playback_access(false, 0xc0000247) == TOKEN);
+  strcpy(cfg.access6, "open");
+  assert(playback_access(true, 0) == DIRECT);
+  strcpy(cfg.access6, "token");
+  assert(playback_access(true, 0) == TOKEN);
   *cfg.public_base4 = 0;
   cfg.min_duration = 60;
   cfg.max_duration = 21600;
@@ -138,7 +208,8 @@ int main(void) {
   Catalog *list = calloc(1, sizeof *list);
   assert(list);
   list->refs = 1;
-  assert(!platform_catalog(list, NULL, false) && list->n == 133);
+  assert(!platform_catalog(list, NULL, false) && list->n == 131);
+  assert(!lookup(list, "402") && !lookup(list, "438"));
   const Channel *one = lookup(list, "301"), *two = lookup(list, "302");
   assert(one && two);
   assert(!strcmp(one->number, "002") && !strcmp(one->id, "001"));
@@ -151,7 +222,7 @@ int main(void) {
   catalog = list;
   state.guide_crc = 0x1a2b3c4dU;
   state.guide_bytes = 0x56789ULL;
-  playlist_get(fileno(playlist), false);
+  playlist_get(fileno(playlist), false, DIRECT);
   catalog = NULL;
   rewind(playlist);
   char first[4096];
@@ -224,7 +295,7 @@ int main(void) {
   catalog_release(combined);
   catalog_release(list);
   puts("PASS: optional archive mapping preserves built-in live sources");
-  puts("PASS: 133 built-in stations, metadata refresh, malformed index "
+  puts("PASS: 131 visible stations, metadata refresh, malformed index "
        "rejected");
   puts(
       "PASS: scheduler, midnight fallback, explicit times and duration bounds");

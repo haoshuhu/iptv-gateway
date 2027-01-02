@@ -266,9 +266,13 @@ static int load(const char *name, bool private) {
 static bool valid_origin(const char *value) {
   if (!*value)
     return true;
-  if (strncmp(value, "https://", 8))
+  const char *h;
+  if (!strncmp(value, "https://", 8))
+    h = value + 8;
+  else if (!strncmp(value, "http://", 7))
+    h = value + 7;
+  else
     return false;
-  const char *h = value + 8;
   const char *port;
   if (*h == '[') {
     const char *end = strchr(++h, ']');
@@ -349,9 +353,27 @@ int configure(const char *dir) {
   strcpy(cfg.dir, dir);
   char defs[sizeof builtin];
   strcpy(defs, builtin);
-  if (parse(defs, false) || load("defaults.conf", false) ||
-      load("user.conf", true))
+  if (parse(defs, false))
     return -1;
+  // Old installations lack these keys. Preserve their original restrictions.
+  strcpy(cfg.access4, "legacy");
+  strcpy(cfg.access6, "token");
+  if (load("defaults.conf", false) || load("user.conf", true))
+    return -1;
+  if (strcmp(cfg.diagnostics, "local") && strcmp(cfg.diagnostics, "lan") &&
+      strcmp(cfg.diagnostics, "off")) {
+    fprintf(stderr, "diagnostics 只支持 local、lan 或 off。\n");
+    return -1;
+  }
+  if (!strcmp(cfg.access4, "legacy"))
+    strcpy(cfg.access4, *cfg.public_base4 ? "lan_token" : "lan");
+  if ((strcmp(cfg.access4, "open") && strcmp(cfg.access4, "token") &&
+       strcmp(cfg.access4, "wan_token") && strcmp(cfg.access4, "lan") &&
+       strcmp(cfg.access4, "lan_token")) ||
+      (strcmp(cfg.access6, "open") && strcmp(cfg.access6, "token"))) {
+    fprintf(stderr, "access4 或 access6 访问策略无效，请检查 defaults.conf。\n");
+    return -1;
+  }
   if (fmt(cfg.token_path, sizeof cfg.token_path, "%s/viewer.token", dir) < 0 ||
       load_token())
     return -1;

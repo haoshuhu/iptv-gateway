@@ -1,8 +1,17 @@
 #include "gw.h"
-static unsigned generation;
+static unsigned generation, guide_generation;
+static pthread_cond_t wake = PTHREAD_COND_INITIALIZER;
+void request_guide_refresh(void) {
+  pthread_mutex_lock(&mu);
+  guide_generation++;
+  pthread_cond_broadcast(&wake);
+  pthread_mutex_unlock(&mu);
+}
 void request_refresh(void) {
   pthread_mutex_lock(&mu);
   generation++;
+  guide_generation++;
+  pthread_cond_broadcast(&wake);
   pthread_mutex_unlock(&mu);
 }
 int source_delay(int code) {
@@ -46,7 +55,7 @@ void *scheduler(void *arg) {
   }
   while (!stopping) {
     pthread_mutex_lock(&mu);
-    unsigned requested = generation;
+    unsigned requested = guide ? guide_generation : generation;
     int count = state.channels;
     bool wait_source =
         first && builtin_mode() && !state.source_fail && !state.synced;
@@ -110,7 +119,12 @@ void *scheduler(void *arg) {
                            : "playlist unavailable, keeping last snapshot");
       }
     }
-    sleep(1);
+    pthread_mutex_lock(&mu);
+    if (!stopping && (guide ? guide_generation : generation) == handled) {
+      struct timespec until = {.tv_sec = due};
+      pthread_cond_timedwait(&wake, &mu, &until);
+    }
+    pthread_mutex_unlock(&mu);
   }
   return NULL;
 }

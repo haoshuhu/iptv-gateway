@@ -1,14 +1,27 @@
 #include "platform/platform.h"
 
 typedef struct {
-  char *key;
+  unsigned refs;
   unsigned char *bytes;
+} Payload;
+
+// The cache and each in-flight response own one reference under lock.
+static void release(Payload *data) {
+  if (data && !--data->refs) {
+    free(data->bytes);
+    free(data);
+  }
+}
+typedef struct Image {
+  struct Image *next;
+  char *key;
+  Payload *data;
   size_t size;
   uint32_t crc;
   time_t refresh;
   uint64_t used;
 } Image;
-static Image images[PLATFORM_IMAGES];
+static Image images[PLATFORM_IMAGES], *buckets[PLATFORM_IMAGES];
 static size_t total;
 static uint64_t tick;
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
@@ -49,18 +62,24 @@ int logo_address(char *out, size_t len, const char *host, const Channel *ch,
   return fmt(out, len, "%s/logo/%s?v=1%s%s", host, ch->no,
              gated ? "&token=" : "", gated ? cfg.access_token : "");
 }
+// A link points either to a bucket head or the previous entry's next field.
+static Image **image_link(const char *key) {
+  unsigned hash = crc32(0, (const Bytef *)key, (uInt)strlen(key));
+  Image **link = &buckets[hash % PLATFORM_IMAGES];
+  while (*link && strcmp((*link)->key, key))
+    link = &(*link)->next;
+  return link;
+}
 static Image *find_image(const char *key) {
-  for (size_t i = 0; i < PLATFORM_IMAGES; i++)
-    if (images[i].key && !strcmp(images[i].key, key))
-      return &images[i];
-  return NULL;
+  return *image_link(key);
 }
 static void discard(Image *im) {
-  if (!im)
+  if (!im || !im->key)
     return;
+  *image_link(im->key) = im->next;
   total -= im->size;
   free(im->key);
-  free(im->bytes);
+  release(im->data);
   *im = (Image){0};
 }
 static Image *oldest(void) {
@@ -78,12 +97,13 @@ void logo_stats(Health *h) {
   for (size_t j = 0; j < PLATFORM_IMAGES; j++)
     if (images[j].size)
       h->image_count++;
+  bool direct = !strcmp(cfg.logo_mode, "direct");
   for (int i = 0; c && i < c->n; i++) {
     const char *key = c->row[i].logo;
     if (!key)
       continue;
-    Image *im = find_image(key);
-    if (!strcmp(cfg.logo_mode, "direct") || (im && im->size))
+    Image *im = direct ? NULL : find_image(key);
+    if (direct || (im && im->size))
       h->logos++;
   }
   pthread_mutex_unlock(&lock);
@@ -104,15 +124,21 @@ static bool serve_cached(int fd, const char *key, bool allow_stale,
   char tag[40];
   fmt(tag, sizeof tag, "\"logo-%zx-%08x\"", n, (unsigned)im->crc);
   bool unchanged = n && matches_etag(headers, tag);
-  unsigned char *copy = n && !unchanged ? malloc(n) : NULL;
-  if (copy)
-    memcpy(copy, im->bytes, n);
+  Payload *data = unchanged ? NULL : im->data;
+  if (data)
+    data->refs++;
   pthread_mutex_unlock(&lock);
-  if (unchanged || copy) {
-    cached_response(fd, tag, copy ? image_type(copy, n) : NULL, copy, n);
-    free(copy);
-  } else
-    error_response(fd, n ? 503 : 502);
+  if (!n)
+    error_response(fd, 502);
+  else if (unchanged)
+    cached_response(fd, tag, NULL, NULL, n, write_all);
+  else {
+    cached_response(fd, tag, image_type(data->bytes, n), data->bytes, n,
+                    write_all);
+    pthread_mutex_lock(&lock);
+    release(data);
+    pthread_mutex_unlock(&lock);
+  }
   return true;
 }
 static unsigned char *load_image(const Channel *ch, const char *url,
@@ -155,18 +181,23 @@ static unsigned char *load_image(const Channel *ch, const char *url,
   im = oldest();
   discard(im);
   im->key = key;
+  *image_link(key) = im;
   im->used = ++tick;
   im->refresh = time(NULL) + (valid ? cfg.logo_ttl : cfg.logo_retry);
   if (valid) {
-    unsigned char *exact = realloc(buf, size);
+    im->data = malloc(sizeof *im->data);
+    unsigned char *exact = im->data ? realloc(buf, size) : NULL;
     if (exact) {
-      im->bytes = exact;
+      *im->data = (Payload){1, exact};
       buf = NULL;
       im->size = size;
       im->crc = crc;
       total += size;
-    } else
+    } else {
+      free(im->data);
+      im->data = NULL;
       discard(im);
+    }
   }
 done:
   pthread_mutex_unlock(&lock);

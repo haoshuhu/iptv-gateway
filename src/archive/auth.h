@@ -10,7 +10,6 @@ enum auth_mode {
 void auth_start(void);
 void auth_stop(void);
 bool auth_ready(void);
-bool auth_ever_ready(void);
 // Zero while there is no usable session.
 unsigned long auth_session_version(void);
 time_t auth_replay_sample(unsigned long version);

@@ -132,7 +132,10 @@ def main():
     for ver, addr in [(4, "127.0.0.1"), (6, "::1")]:
         port = int(cfg["port" + str(ver)])
         external = cfg.get(f"public_base{ver}")
-        gated = ver == 6 or bool(external)
+        mode = cfg.get(f"access{ver}")
+        gated = mode in ("token", "lan_token") if mode else ver == 6 or bool(external)
+        if mode == "wan_token":
+            external = ""  # Probes connect via loopback.
         suffix = "?token=" + tok if gated else ""
         if gated:
             for path in ("/playlist-v6.m3u", "/health", "/epgiptv.gz", "/tv6?ch=1"):

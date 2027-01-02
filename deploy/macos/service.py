@@ -6,6 +6,7 @@ import json
 import os
 import platform
 import plistlib
+import re
 import subprocess
 import tempfile
 import time
@@ -14,10 +15,16 @@ from pathlib import Path
 home = Path.home()
 ap = argparse.ArgumentParser()
 ap.add_argument(
-    "action", choices=["install", "start", "stop", "restart", "status", "uninstall"]
+    "action", choices=["preflight", "install", "start", "stop", "restart", "status", "uninstall"]
 )
 ap.add_argument("--profile", choices=["default", "tj"], default="default")
+ap.add_argument(
+    "--enroll", metavar="SHA1",
+    help="首次绑定或更换本机钥匙串中的代码签名证书指纹，仅限有人值守的 install",
+)
 options = ap.parse_args()
+if options.enroll and (options.action != "install" or not re.fullmatch("[0-9a-fA-F]{40}", options.enroll)):
+    ap.error("--enroll 仅用于 install，需提供 40 位证书指纹")
 name_root = "iptv-gateway-tj" if options.profile == "tj" else "iptv-gateway"
 label = "local." + name_root
 domain = f"gui/{os.getuid()}"
@@ -75,6 +82,65 @@ def replace(path, content, mode):
     os.replace(temp.name, path)
 
 
+names = ("iptv-gateway", "rtp2httpd")
+signer = home / ".local/share" / name_root / "signing.sha1"
+
+
+def requirement(path):
+    result = subprocess.run(
+        ["/usr/bin/codesign", "-d", "-r-", path], capture_output=True, text=True, check=True
+    )
+    for line in (result.stdout + result.stderr).splitlines():
+        if line.startswith(("designated => ", "# designated => ")):
+            return line.split("=> ", 1)[1]
+    raise SystemExit(f"无法读取 {path.name} 的签名要求，保留现有服务。")
+
+
+def verify(path, rule=None):
+    cmd = ["/usr/bin/codesign", "--verify", "--strict"]
+    if rule:
+        cmd.append("-R=" + rule)
+    if subprocess.run([*cmd, path], capture_output=True).returncode:
+        raise SystemExit(f"{path.name} 签名或升级身份不匹配，未停止服务。")
+
+
+def prepare(stage):
+    # Only sign private staging copies. The public release and local build stay intact.
+    fingerprint = options.enroll
+    if not fingerprint and signer.exists():
+        fingerprint = signer.read_text().strip()
+        if not re.fullmatch("[0-9a-fA-F]{40}", fingerprint):
+            raise SystemExit("已保存的签名指纹无效，未停止服务。")
+    for name in names:
+        candidate = stage / name
+        candidate.write_bytes((source / name).read_bytes())
+        candidate.chmod(0o755)
+        current = install / name
+        if current.is_symlink():
+            raise SystemExit(f"拒绝替换符号链接 {name}。")
+        if fingerprint:
+            identifier = f"{label}.{name}"
+            rule = f'identifier "{identifier}" and certificate leaf = H"{fingerprint.upper()}"'
+            subprocess.run([
+                "/usr/bin/codesign", "--force", "--sign", fingerprint,
+                "--identifier", identifier, "-r=designated => " + rule, candidate,
+            ], check=True)
+            verify(candidate, rule)
+        if name == "iptv-gateway" and current.exists() and not options.enroll:
+            # The gateway owns both public listeners. The media worker only binds a Unix socket.
+            verify(current)
+            previous = requirement(current)
+            if previous.startswith("cdhash ") and current.read_bytes() != candidate.read_bytes():
+                raise SystemExit(
+                    "现网使用临时签名，不能确认新版继承入站许可。服务未停止。"
+                    "请在电脑旁用 install --enroll <代码签名证书指纹> 首次绑定。"
+                )
+            verify(candidate, previous)
+            verify(current, requirement(candidate))
+    if options.enroll:
+        print("首次绑定或更换签名，macOS 可能要求确认钥匙串访问及入站连接。", flush=True)
+
+
 def main():
     action = options.action
     if platform.system() != "Darwin" or os.getuid() == 0:
@@ -87,38 +153,13 @@ def main():
         raise SystemExit("LaunchAgent path is already in use.")
     if not plist.exists() and loaded():
         raise SystemExit("LaunchAgent name is already in use.")
-    if action != "install" and not plist.exists():
+    if action not in ("install", "preflight") and not plist.exists():
         raise SystemExit("Install this LaunchAgent first.")
-    if action == "install":
-        subprocess.run([source / "iptv-gateway", "check", "-C", config], check=True)
-        if (
-            not loaded()
-            and not subprocess.run(
-                [source / "iptv-gateway", "status", "-C", config], capture_output=True
-            ).returncode
-        ):
-            raise SystemExit("Stop the manually started gateway before installing.")
-        install.mkdir(mode=0o700, parents=True, exist_ok=True)
-        plist.parent.mkdir(parents=True, exist_ok=True)
-        log = config / "launch.log"
-        log.touch(mode=0o600, exist_ok=True)
-        log.chmod(0o600)
-        doc = dict(
-            Label=label,
-            ProgramArguments=args,
-            KeepAlive=True,
-            RunAtLoad=True,
-            StandardOutPath=str(log),
-            StandardErrorPath=str(log),
-            Umask=0o077,
-            ThrottleInterval=10,
-            ExitTimeOut=30,
-        )
-        stop()
-        for name in ("iptv-gateway", "rtp2httpd"):
-            replace(install / name, (source / name).read_bytes(), 0o755)
-        replace(plist, plistlib.dumps(doc), 0o600)
-        start()
+    if action in ("install", "preflight"):
+        with tempfile.TemporaryDirectory(prefix="iptv-sign-") as tmp:
+            stage = Path(tmp)
+            prepare(stage)
+            install_staged(stage, action)
     elif action == "status":
         if not loaded():
             raise SystemExit("LaunchAgent stopped")
@@ -130,9 +171,48 @@ def main():
             start()
         if action == "uninstall":
             plist.unlink()
-            for name in ("iptv-gateway", "rtp2httpd"):
+            for name in names:
                 (install / name).unlink(missing_ok=True)
             print("Removed the LaunchAgent and its executables. Private data retained.")
+
+
+def install_staged(stage, action):
+    subprocess.run([stage / "iptv-gateway", "check", "-C", config], check=True)
+    if (
+        not loaded()
+        and not subprocess.run(
+            [stage / "iptv-gateway", "status", "-C", config], capture_output=True
+        ).returncode
+    ):
+        raise SystemExit("Stop the manually started gateway before installing.")
+    if action == "preflight":
+        print("候选程序检查通过，未替换文件或重启服务。")
+        return
+    install.mkdir(mode=0o700, parents=True, exist_ok=True)
+    plist.parent.mkdir(parents=True, exist_ok=True)
+    log = config / "launch.log"
+    log.touch(mode=0o600, exist_ok=True)
+    log.chmod(0o600)
+    doc = dict(
+        Label=label,
+        ProgramArguments=args,
+        KeepAlive=True,
+        RunAtLoad=True,
+        StandardOutPath=str(log),
+        StandardErrorPath=str(log),
+        Umask=0o077,
+        ThrottleInterval=10,
+        ExitTimeOut=30,
+    )
+    if options.enroll:
+        signer.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    stop()
+    for name in names:
+        replace(install / name, (stage / name).read_bytes(), 0o755)
+    replace(plist, plistlib.dumps(doc), 0o600)
+    if options.enroll:
+        replace(signer, (options.enroll.upper() + "\n").encode(), 0o600)
+    start()
 
 
 if __name__ == "__main__":

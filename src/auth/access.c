@@ -23,12 +23,20 @@ bool query(const char *q, const char *name, char *value, size_t len) {
   }
   return false;
 }
-bool needs_token(bool v6) { return v6 || *cfg.public_base4; }
-bool allowed(const char *q, bool v6, uint32_t peer) {
-  if (!v6 && (peer >> 24) != 127 && (peer & cfg.mask) != cfg.network)
-    return false;
-  if (!needs_token(v6))
-    return true;
+Access playback_access(bool v6, uint32_t peer) {
+  if (v6)
+    return !strcmp(cfg.access6, "token") ? TOKEN : DIRECT;
+  bool local = (peer >> 24) == 127 || (peer & cfg.mask) == cfg.network;
+  if (!strcmp(cfg.access4, "wan_token"))
+    return local ? LOCAL_DIRECT : TOKEN;
+  if (!strcmp(cfg.access4, "lan") || !strcmp(cfg.access4, "lan_token")) {
+    if (!local)
+      return DENIED;
+    return !strcmp(cfg.access4, "lan") ? DIRECT : TOKEN;
+  }
+  return !strcmp(cfg.access4, "token") ? TOKEN : DIRECT;
+}
+bool valid_token(const char *q) {
   char token[sizeof cfg.access_token];
   if (!query(q, "token", token, sizeof token) ||
       strlen(token) != strlen(cfg.access_token))
@@ -75,9 +83,9 @@ static bool stable(struct ifaddrs *a) {
   return false;
 #endif
 }
-int origin(bool v6, char *out, size_t n) {
+int origin(bool v6, Access access, char *out, size_t n) {
   const char *external = v6 ? cfg.public_base6 : cfg.public_base4;
-  if (*external)
+  if (*external && access != LOCAL_DIRECT)
     return fmt(out, n, "%s", external);
   if (!v6)
     return fmt(out, n, "http://%s:%d", cfg.host4, cfg.port4);

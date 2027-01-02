@@ -72,6 +72,9 @@ def upgrade(exe, root):
         call("init")
         accepted = set(settings(work / "defaults.conf"))
         prior.pop("source_retry", None)
+        if "access4" in accepted:
+            prior.setdefault("access4", "lan_token" if prior.get("public_base4") else "lan")
+            prior.setdefault("access6", "token")
         if "catalogue" not in accepted:
             if prior.get("catalogue", "tianjin") != "tianjin" or any(
                 prior.get(k) for k in ("playlist", "xmltv", "channels")

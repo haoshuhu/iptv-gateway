@@ -67,12 +67,15 @@ def config():
     preferred = {
         "host4": "src/gateway/server.c@listener",
         "host6": "src/gateway/server.c@listener",
-        "lan": "src/auth/access.c@allowed",
+        "lan": "src/auth/access.c@playback_access",
         "interface": "src/auth/access.c@origin",
         "iptv_interface": "src/common/common.c@bind_iptv_interface",
         "suffix6": "src/auth/access.c@origin",
         "port4": "src/gateway/server.c@listener",
         "port6": "src/gateway/server.c@listener",
+        "diagnostics": "src/gateway/server.c@diagnostics_allowed",
+        "access4": "src/auth/access.c@playback_access",
+        "access6": "src/auth/access.c@playback_access",
         "public_base4": "src/auth/access.c@origin",
         "public_base6": "src/auth/access.c@origin",
         "runtime": "src/config/config.c@configure",
@@ -94,16 +97,17 @@ def config():
         "epg_hour": "src/scheduler/timer.c@next_epg",
         "epg_minute": "src/scheduler/timer.c@next_epg",
         "epg_retry": "src/scheduler/timer.c@scheduler",
+        "epg_rate_kib": "src/epg/guide.c@guide_write",
         "epg_deadline": "src/epg/guide.c@calendar",
         "epg_days_back": "src/epg/guide.c@calendar",
         "epg_days_ahead": "src/epg/guide.c@calendar",
         "min_channels": "src/channel/catalog.c@build_catalog",
         "min_programmes": "src/epg/guide.c@inspect",
         "max_failures": "src/epg/guide.c@calendar",
-        "fallback_offset": "src/archive/catchup.c@archive_stream_url",
-        "default_duration": "src/archive/catchup.c@archive_stream_url",
-        "min_duration": "src/archive/catchup.c@archive_stream_url",
-        "max_duration": "src/archive/catchup.c@archive_stream_url",
+        "fallback_offset": "src/playlist/playlist.c@stream_url",
+        "default_duration": "src/playlist/playlist.c@stream_url",
+        "min_duration": "src/playlist/playlist.c@stream_url",
+        "max_duration": "src/playlist/playlist.c@stream_url",
         "utc_offset": "src/config/config.c@configure",
         "log_level": "src/common/common.c@note",
         "user_id": "src/archive/auth.c@try_auth_dynamic",
@@ -145,7 +149,9 @@ def config():
     lines = []
     for file in ("config/defaults.conf", "config/user.conf.example"):
         public = file.endswith("defaults.conf")
-        lines.append(f"#### {file}")
+        section = "8.4" if public else "8.5"
+        group = 0
+        lines.append(f"#### {section} {file}")
         if not public:
             lines.append("")
             lines.append("这十一项初始化时留空。点左列查看虚构示例，按第三章说明填写本户资料。")
@@ -193,10 +199,11 @@ def config():
                 if custom:
                     use = ("@", custom)
                 if key in groups:
+                    group += 1
                     lines.extend(
                         [
                             "",
-                            f"##### {groups[key]}",
+                            f"##### {section}.{group} {groups[key]}",
                             "",
                             "| 参数与模板行 | 怎么选，影响什么 |",
                             "|---|---|",
@@ -240,7 +247,7 @@ def config():
 REFERENCE = re.compile(r"^对应代码见 (.+)。$", re.M)
 SOURCE = re.compile(r"\[([^\]]+) L(\d+)(?:–(\d+))?\]\(([^)]+)#L\d+(?:-L\d+)?\)")
 CONFIG = re.compile(
-    r"^#### config/defaults\.conf\n.*?^#### config/user\.conf\.example\n"
+    r"^#### 8\.4 config/defaults\.conf\n.*?^#### 8\.5 config/user\.conf\.example\n"
     r".*?^\|[^\n]*\[`des_key`[^\n]*\|[ \t]*$", re.M | re.S
 )
 
@@ -291,10 +298,30 @@ def markdown_body(text):
     return re.sub(r"^\s*```[^\n]*\n.*?^\s*```[ \t]*$", "", text, flags=re.M | re.S)
 
 
+def heading_slug(title):
+    return re.sub(r"[^\w -]", "", title.strip().lower()).replace(" ", "-")
+
+
+def contents(text):
+    # Only headings in the five parts, never Markdown examples or the TOC itself.
+    body = markdown_body(text.split("<!-- contents:end -->", 1)[1])
+    links = []
+    seen = set()
+    for marks, title in re.findall(r"^(#{2,6}) (.+)", body, flags=re.M):
+        anchor = heading_slug(title)
+        assert anchor not in seen, f"重复标题 {title}"
+        seen.add(anchor)
+        depth = len(marks) - 2
+        if not depth and links:
+            links.append("")
+        links.append("  " * depth + f"- [{title}](#{anchor})")
+    return "\n".join(links)
+
+
 def heading_ids(text):
     anchors = set()
     for title in re.findall(r"^#{1,6} (.+)", markdown_body(text), flags=re.M):
-        base = re.sub(r"[^\w -]", "", title.strip().lower()).replace(" ", "-")
+        base = heading_slug(title)
         anchor = base
         index = 1
         while anchor in anchors:
@@ -361,7 +388,7 @@ def check_inventory(doc):
     start, end = "<!-- file-inventory:start -->", "<!-- file-inventory:end -->"
     assert doc.count(start) == doc.count(end) == 1
     inventory = doc.split(start, 1)[1].split(end, 1)[0]
-    body, sep, _ = inventory.partition("### 成品目录与内存档")
+    body, sep, _ = inventory.partition("#### 11.5 成品目录与内存档")
     assert sep, "找不到成品目录与内存档"
     paths = [p.rstrip("/") for p in re.findall(r"^\| `([^`]+)`", body, re.M)]
     tracked = set(subprocess.check_output(
@@ -383,6 +410,7 @@ def main():
     example = (ROOT / "config/user.conf.example").read_text().rstrip()
     new = replace_block(new, "user-example", f"```ini\n{example}\n```")
     assert new.count("对应代码见 ") == count and count >= 30
+    new = replace_block(new, "contents", contents(new))
     files = check_inventory(new)
     readme = README.read_text()
     documents = {DOC: new, README: readme}

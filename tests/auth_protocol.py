@@ -327,7 +327,7 @@ def main():
             status_log = status()
             assert status_log["auth_ready"] is True
             assert status_log["auth_error_code"] == ""
-            assert status_log["diagnostics_url"] == f"http://127.0.0.1:{v4}/diagnostics"
+            assert status_log["diagnostics_url"] == ("" if os.getenv("GW_EXPECT_HEADLESS") else f"http://127.0.0.1:{v4}/diagnostics")
             logs = (root / "service.log").read_text()
             body = json.dumps(status_log)
             for value in PROFILE.values():
@@ -354,17 +354,21 @@ def main():
                 data = status()
                 assert data["auth_error_code"] == (code if code.isdigit() else "")
                 assert expected in data["auth_error_message"]
-                url = urlsplit(data["diagnostics_url"])
-                assert url.hostname == "127.0.0.1" and url.port not in (v4, v6)
-                page = get(url.hostname, url.port, url.path).decode()
-                if code == "99999999":
-                    assert "模拟提示 &quot;A&quot; &amp; &lt;B&gt;" in page
+                if os.getenv("GW_EXPECT_HEADLESS"):
+                    assert data["diagnostics_url"] == ""
+                    page = ""
                 else:
-                    assert expected in page
-                assert (code in page) == code.isdigit()
-                if code == "70116206":
-                    assert "user_id" in page and "des_key" in page
-                get(url.hostname, url.port, "/playlist.m3u", expect=403)
+                    url = urlsplit(data["diagnostics_url"])
+                    assert url.hostname == "127.0.0.1" and url.port not in (v4, v6)
+                    page = get(url.hostname, url.port, url.path).decode()
+                    if code == "99999999":
+                        assert "模拟提示 &quot;A&quot; &amp; &lt;B&gt;" in page
+                    else:
+                        assert expected in page
+                    assert (code in page) == code.isdigit()
+                    if code == "70116206":
+                        assert "user_id" in page and "des_key" in page
+                    get(url.hostname, url.port, "/playlist.m3u", expect=403)
                 logs = (root / "service.log").read_text()
                 if code.isdigit() and expected != "平台拒绝登录":
                     assert f"errorcode={code} {expected}" in logs
