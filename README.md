@@ -4,7 +4,7 @@
 
 **v1.3.0**　[下载安装包](https://github.com/haoshuhu/iptv-gateway/releases/tag/v1.3.0) · [查看本版源码](https://github.com/haoshuhu/iptv-gateway/tree/v1.3.0) · [技术文档详细目录](docs/IPTV-TECH-SHARE.md#详细目录) · [直播与回看故障排查](docs/IPTV-TECH-SHARE.md#第四部分-直播与回看故障排查) · [每个文件的用途](docs/IPTV-TECH-SHARE.md#第五部分-工程文件与编译产物)
 
-**从 v1.2.8 升级**　请备份配置目录，保留 `defaults.conf`、`user.conf` 和 `viewer.token`，同时替换网关和 rtp2httpd。旧文件缺少 `access4` 时，IPv4 仍限本机和家庭网段，填有 `public_base4` 时还需令牌。缺少 `access6` 时，IPv6 仍需令牌。新安装的默认值不同。请在改动监听地址前核对[访问策略](#公网访问域名和端口转发)。
+[已经在用 v1.2.8？查看升级步骤](#从-v128-升级到-v130) · [第一次安装？从快速上手开始](#快速上手)
 
 ## 先看家里能不能用
 
@@ -63,6 +63,26 @@ lan=192.168.18.0/24
 ```
 
 重新执行 `check` 和 `start`。电视用 `http://192.168.18.200:31090/playlist.m3u`，电脑仍能用 `127.0.0.1`。已经交给系统托管的网关，请用[对应的服务命令](docs/IPTV-TECH-SHARE.md#77-配置完成后怎么管理)停启。`refresh` 只安排更新频道表和节目单。网关默认每 6 小时核对平台在播名单。已下架频道仍出现在电视上时，请刷新播放器的订阅和节目单。
+
+## 从 v1.2.8 升级到 v1.3.0
+
+**想继续用原来的播放地址和令牌？保留旧配置，更新程序就行。** 不用重新填写机顶盒资料，也不用给配置文件补上新参数。
+
+1. **备份配置目录。** Mac 和 Linux 默认在 `~/.config/iptv-gateway/`，OpenWrt 在 `/etc/iptv-gateway/`。如果启动时用过 `-C`，请备份它指定的目录。保留里面的 `user.conf`（账号资料）、`defaults.conf`（网络和播放设置）和 `viewer.token`（播放器令牌）。
+2. **停服务，更新两个程序。** 从同一个 v1.3.0 安装包更新 `iptv-gateway` 和 `rtp2httpd`。不要用新版示例覆盖旧配置。使用系统服务的用户请按[服务管理说明](docs/IPTV-TECH-SHARE.md#77-配置完成后怎么管理)操作，OpenWrt 用户请按[路由器升级步骤](docs/IPTV-TECH-SHARE.md#79-openwrt-路由器)操作。
+3. **检查并启动。** 执行 `iptv-gateway check`，通过后按原方式启动。用 `iptv-gateway status` 确认 `auth` 为 `ready`、`channels` 大于零，再在播放器里刷新原来的订阅和节目单。
+
+### 以前能看的设备，升级后还需要令牌吗？
+
+沿用 v1.2.8 的 `defaults.conf` 时，访问规则不变。可以按下表核对，最后一列仅供想手动设置的用户参考。
+
+| 原来的访问方式 | 升级后谁能看 | 对应的新版设置 |
+| --- | --- | --- |
+| IPv4，`public_base4` 留空 | 本机和 `lan` 指定的家庭网段免令牌，其他来源不能访问 | `access4=lan` |
+| IPv4，填了 `public_base4` | 仍限本机和家庭网段，访问时还要带令牌 | `access4=lan_token` |
+| IPv6 | 所有能连到 IPv6 端口的设备都要带令牌 | `access6=token` |
+
+**全新安装**默认只允许本机通过 IPv4 和 IPv6 免令牌访问。要让家里和外面的设备都能看，或想让内网免令牌、外网带令牌，请先看[公网访问、域名和端口转发](#公网访问域名和端口转发)。
 
 ## 公网访问、域名和端口转发
 
