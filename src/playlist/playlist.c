@@ -1,12 +1,12 @@
 #include "archive/catchup.h"
 #include "gw.h"
-void playlist_get(int fd, bool v6) {
+void playlist_get(int fd, bool v6, Access access) {
   char host[320], token[150] = "";
-  if (origin(v6, host, sizeof host) < 0) {
+  if (origin(v6, access, host, sizeof host) < 0) {
     error_response(fd, 503);
     return;
   }
-  bool gated = needs_token(v6);
+  bool gated = access == TOKEN;
   if (gated)
     fmt(token, sizeof token, "&token=%s", cfg.access_token);
   pthread_mutex_lock(&mu);

@@ -19,6 +19,8 @@ typedef enum {
   PLAY_EVENTS
 } Event;
 int64_t elapsed_ms(void);
+bool diagnostics_allowed(bool v6, uint32_t peer, const char *headers,
+                         bool temporary);
 #ifdef GW_HEADLESS
 #define play_event(event) ((void)0)
 #define play_start(no, v6, replay) ((void)(replay))

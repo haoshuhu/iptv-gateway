@@ -131,9 +131,10 @@ static bool serve_cached(int fd, const char *key, bool allow_stale,
   if (!n)
     error_response(fd, 502);
   else if (unchanged)
-    cached_response(fd, tag, NULL, NULL, n);
+    cached_response(fd, tag, NULL, NULL, n, write_all);
   else {
-    cached_response(fd, tag, image_type(data->bytes, n), data->bytes, n);
+    cached_response(fd, tag, image_type(data->bytes, n), data->bytes, n,
+                    write_all);
     pthread_mutex_lock(&lock);
     release(data);
     pthread_mutex_unlock(&lock);

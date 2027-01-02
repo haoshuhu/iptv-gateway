@@ -143,7 +143,8 @@ bool matches_etag(const char *headers, const char *etag) {
 }
 // NULL body means the authenticated viewer already has this representation.
 void cached_response(int fd, const char *etag, const char *mime,
-                     const void *body, size_t size) {
+                     const void *body, size_t size,
+                     int (*send_data)(int, const void *, size_t)) {
   char head[256];
   int n;
   if (body)
@@ -157,5 +158,5 @@ void cached_response(int fd, const char *etag, const char *mime,
             "Cache-Control: private, no-cache\r\nConnection: close\r\n\r\n",
             etag);
   if (n > 0 && !write_all(fd, head, n) && body)
-    write_all(fd, body, size);
+    send_data(fd, body, size);
 }

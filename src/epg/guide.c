@@ -138,10 +138,14 @@ static void advance(Previous *old, Row *rows, int n) {
       old->invalid = true;
       break;
     }
-    while (old->row < n && strcmp(rows[old->row].id, old->id))
-      old->row++;
-    if (old->row == n)
-      break;
+    // A removed station may still have days of programmes in the old file.
+    // Skip only that station; later rows remain usable for incremental refresh.
+    int match = old->row;
+    while (match < n && strcmp(rows[match].id, old->id))
+      match++;
+    if (match == n)
+      continue;
+    old->row = match;
     return;
   }
   int err = Z_OK;
@@ -390,6 +394,41 @@ static int guide_header(int fd, bool gzip) {
                 gzip ? "application/gzip" : "application/xml; charset=utf-8");
   return write_all(fd, head, len);
 }
+// Share one byte budget across downloads. Reserve at most 16 ms per turn.
+// Never sleep or write to a socket with the budget or cache mutex held.
+static int guide_write(int fd, const void *data, size_t len) {
+  if (!cfg.epg_rate_kib)
+    return write_all(fd, data, len);
+  static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
+  static uint64_t next;
+  const unsigned char *p = data;
+  unsigned rate = cfg.epg_rate_kib * 1024U;
+  size_t chunk = rate / 64;
+  if (chunk > 16384)
+    chunk = 16384;
+  while (len && !stopping) {
+    size_t n = len < chunk ? len : chunk;
+    struct timespec ts;
+    pthread_mutex_lock(&lock);
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    uint64_t now = ts.tv_sec * 1000000000ULL + ts.tv_nsec;
+    uint64_t delay = next > now ? next - now : 0;
+    next = now + delay + n * 1000000000ULL / rate;
+    pthread_mutex_unlock(&lock);
+    if (delay) {
+      ts.tv_sec = delay / 1000000000ULL;
+      ts.tv_nsec = delay % 1000000000ULL;
+      while (nanosleep(&ts, &ts) && errno == EINTR && !stopping)
+        continue;
+    }
+    if (stopping || write_all(fd, p, n))
+      return -1;
+    len -= n;
+    p += n;
+  }
+  return len ? -1 : 0;
+}
+
 // One producer per address family. Never hold the slot lock during socket I/O.
 // Readers retain their snapshot even if a refresh publishes a newer one.
 #if defined(GW_ROUTER_GUIDE_CACHE)
@@ -403,16 +442,20 @@ static int guide_header(int fd, bool gzip) {
 #define GUIDE_LEVEL 3
 #endif
 #endif
-#ifdef GUIDE_LIMIT
+#ifndef GUIDE_LIMIT
+#define GUIDE_LEVEL 1
+#endif
 typedef struct {
   unsigned refs;
   size_t size;
   char etag[48];
   unsigned char data[];
 } Body;
+#ifdef GUIDE_LIMIT
 typedef struct {
   pthread_mutex_t lock;
   char host[320];
+  bool gated;
   uint64_t revision;
   Body *body;
 } Slot;
@@ -426,7 +469,7 @@ static void send_body(int fd, Slot *slot, Body *body, const char *headers) {
   if (fd >= 0) {
     bool unchanged = matches_etag(headers, body->etag);
     cached_response(fd, body->etag, "application/gzip",
-                    unchanged ? NULL : body->data, body->size);
+                    unchanged ? NULL : body->data, body->size, guide_write);
   }
   pthread_mutex_lock(&slot->lock);
   release_body(body);
@@ -436,16 +479,14 @@ static void send_body(int fd, Slot *slot, Body *body, const char *headers) {
 
 typedef struct {
   int fd;
-  gzFile file;
 #ifdef GUIDE_LIMIT
   Slot *slot;
+#endif
   Body *body;
   unsigned capacity;
   z_stream stream;
-#endif
 } Output;
 
-#ifdef GUIDE_LIMIT
 // A guide larger than the cache limit keeps streaming without another pass.
 static int compress_part(Output *out, const char *s, size_t n, int flush) {
   z_stream *z = &out->stream;
@@ -456,15 +497,17 @@ static int compress_part(Output *out, const char *s, size_t n, int flush) {
     if (rc != Z_OK && rc != Z_STREAM_END)
       return -1;
     if (!z->avail_out) {
+#ifdef GUIDE_LIMIT
       if (out->slot) {
         pthread_mutex_unlock(&out->slot->lock);
         out->slot = NULL;
         if (out->fd < 0 || guide_header(out->fd, true))
           return -1;
       }
-      if (write_all(out->fd, out->body->data, out->capacity))
+#endif
+      if (guide_write(out->fd, out->body->data, out->capacity))
         return -1;
-      if (out->capacity == GUIDE_LIMIT) {
+      if (out->capacity > 32768) {
         Body *small = realloc(out->body, sizeof(Body) + 32768);
         if (small)
           out->body = small;
@@ -478,19 +521,15 @@ static int compress_part(Output *out, const char *s, size_t n, int flush) {
   } while (z->avail_in || flush == Z_FINISH);
   return 0;
 }
-#endif
 static int emit(Output *out, const char *s, size_t n) {
   if (!n)
     return 0;
-#ifdef GUIDE_LIMIT
   if (out->body)
     return compress_part(out, s, n, Z_NO_FLUSH);
-#endif
-  return out->file ? (gzwrite(out->file, s, (unsigned)n) == (int)n ? 0 : -1)
-                   : write_all(out->fd, s, n);
+  return guide_write(out->fd, s, n);
 }
 static int render_guide(Output *out, gzFile f, const char *host,
-                        const Catalog *list, bool v6) {
+                        const Catalog *list, bool gated) {
   const Channel *rows = list->row;
   // Preserve the XML verbatim except for channel icons. Tags may span
   // lines, and compact XMLTV often contains multiple channels per line.
@@ -545,7 +584,7 @@ static int render_guide(Output *out, gzFile f, const char *host,
           char icon[URL_CAP * 6 + 256], address[URL_CAP + 512],
               escaped[URL_CAP * 6];
           if (logo_address(address, sizeof address, host, &rows[current],
-                           needs_token(v6)) < 0)
+                           gated) < 0)
             return -1;
           xml_escape(address, escaped, sizeof escaped);
           int l = fmt(icon, sizeof icon, "<icon src=\"%s\"/>", escaped);
@@ -564,12 +603,12 @@ static int render_guide(Output *out, gzFile f, const char *host,
   }
 }
 
-void guide_get(int fd, bool gzip, bool v6, const char *headers) {
+void guide_get(int fd, bool gzip, bool v6, Access access, const char *headers) {
 #ifndef GUIDE_LIMIT
   (void)headers;
 #endif
   char host[320];
-  if (origin(v6, host, sizeof host) < 0) {
+  if (origin(v6, access, host, sizeof host) < 0) {
     if (fd >= 0)
       error_response(fd, 503);
     return;
@@ -583,7 +622,8 @@ void guide_get(int fd, bool gzip, bool v6, const char *headers) {
     pthread_mutex_lock(&mu);
     revision = state.guide_revision;
     pthread_mutex_unlock(&mu);
-    if (slot->body && revision == slot->revision && !strcmp(slot->host, host)) {
+    if (slot->body && revision == slot->revision &&
+        slot->gated == (access == TOKEN) && !strcmp(slot->host, host)) {
       Body *hit = slot->body;
       hit->refs++;
       pthread_mutex_unlock(&slot->lock);
@@ -599,66 +639,70 @@ void guide_get(int fd, bool gzip, bool v6, const char *headers) {
   Catalog *list = catalog_acquire();
   if (!f || !list || !list->row)
     goto fail;
+  if (!gzip) {
+    if (!guide_header(fd, false))
+      render_guide(&out, f, host, list, access == TOKEN);
+    goto done;
+  }
 #ifdef GUIDE_LIMIT
-  if (gzip) {
-    out.body = malloc(sizeof(Body) + GUIDE_LIMIT);
-    if (out.body && deflateInit2(&out.stream, GUIDE_LEVEL, Z_DEFLATED, 15 + 16,
-                                 8, Z_DEFAULT_STRATEGY) == Z_OK) {
-      out.stream.next_out = out.body->data;
-      out.capacity = out.stream.avail_out = GUIDE_LIMIT;
-      int rc = render_guide(&out, f, host, list, v6);
-      if (!rc)
-        rc = compress_part(&out, NULL, 0, Z_FINISH);
-      deflateEnd(&out.stream);
-      out.body->size = out.capacity - out.stream.avail_out;
-      if (!out.slot) {
-        if (!rc)
-          write_all(fd, out.body->data, out.body->size);
-        free(out.body);
-        goto done;
-      }
-      if (rc) {
-        free(out.body);
-        goto fail;
-      }
-      Slot *slot = out.slot;
-      Body *small = realloc(out.body, sizeof(Body) + out.body->size);
-      Body *body = small ? small : out.body;
-      // Use the rendered bytes, including the family-specific icon links.
-      // A catalogue refresh that leaves the document identical keeps its tag.
-      fmt(body->etag, sizeof body->etag, "\"%zx-%08lx-%08lx\"", body->size,
-          crc32(0, body->data, (uInt)body->size),
-          adler32(1, body->data, (uInt)body->size));
-      body->refs = 2;
-      slot->body = body;
-      slot->revision = revision;
-      strcpy(slot->host, host);
-      pthread_mutex_unlock(&slot->lock);
-      send_body(fd, slot, body, headers);
-      goto done;
-    }
-    free(out.body);
-    out.body = NULL;
+  out.capacity = GUIDE_LIMIT;
+  out.body = malloc(sizeof(Body) + out.capacity);
+  if (!out.body) {
     pthread_mutex_unlock(&out.slot->lock);
     out.slot = NULL;
   }
 #endif
-  if (fd < 0)
-    goto done;
-  if (gzip) {
-    int copy = fcntl(fd, F_DUPFD_CLOEXEC, 0);
-    if (copy < 0)
-      goto fail;
-    out.file = gzdopen(copy, "wb1");
-    if (!out.file) {
-      close(copy);
+  if (!out.body) {
+    if (fd < 0)
+      goto done;
+    out.capacity = 32768;
+    out.body = malloc(sizeof(Body) + out.capacity);
+  }
+  if (!out.body || deflateInit2(&out.stream, GUIDE_LEVEL, Z_DEFLATED, 15 + 16,
+                                8, Z_DEFAULT_STRATEGY) != Z_OK) {
+    free(out.body);
+    goto fail;
+  }
+  out.stream.next_out = out.body->data;
+  out.stream.avail_out = out.capacity;
+  int rc = 0;
+#ifdef GUIDE_LIMIT
+  if (!out.slot)
+#endif
+    rc = guide_header(fd, true);
+  if (!rc)
+    rc = render_guide(&out, f, host, list, access == TOKEN);
+  if (!rc)
+    rc = compress_part(&out, NULL, 0, Z_FINISH);
+  deflateEnd(&out.stream);
+  out.body->size = out.capacity - out.stream.avail_out;
+#ifdef GUIDE_LIMIT
+  if (out.slot) {
+    if (rc) {
+      free(out.body);
       goto fail;
     }
+    Slot *slot = out.slot;
+    Body *small = realloc(out.body, sizeof(Body) + out.body->size);
+    Body *body = small ? small : out.body;
+    // Use the rendered bytes, including the family-specific icon links.
+    // A catalogue refresh that leaves the document identical keeps its tag.
+    fmt(body->etag, sizeof body->etag, "\"%zx-%08lx-%08lx\"", body->size,
+        crc32(0, body->data, (uInt)body->size),
+        adler32(1, body->data, (uInt)body->size));
+    body->refs = 2;
+    slot->body = body;
+    slot->revision = revision;
+    slot->gated = access == TOKEN;
+    strcpy(slot->host, host);
+    pthread_mutex_unlock(&slot->lock);
+    send_body(fd, slot, body, headers);
+    goto done;
   }
-  if (!guide_header(fd, gzip))
-    render_guide(&out, f, host, list, v6);
-  if (out.file)
-    gzclose(out.file);
+#endif
+  if (!rc)
+    guide_write(fd, out.body->data, out.body->size);
+  free(out.body);
   goto done;
 fail:
 #ifdef GUIDE_LIMIT
@@ -681,8 +725,8 @@ void guide_warm(void) {
   bool six = state.v6_listening;
   pthread_mutex_unlock(&mu);
   if (!stopping)
-    guide_get(-1, true, false, NULL);
+    guide_get(-1, true, false, playback_access(false, INADDR_LOOPBACK), NULL);
   if (six && !stopping)
-    guide_get(-1, true, true, NULL);
+    guide_get(-1, true, true, playback_access(true, 0), NULL);
 }
 #endif

@@ -220,11 +220,13 @@ void dashboard(int fd) {
   const char *message = auth_error_message(&h);
   fprintf(f,
           "运行 %ld 分钟　鉴权 <b>%s</b>　心跳 %d　媒体 %s　频道 %d　回看 %d　"
-          "播放 %d / %d <br><small>每 5 秒刷新 · 仅本机可见</small>",
+          "播放 %d / %d <br><small>每 5 秒刷新 · %s</small>",
           (long)(time(NULL) - h.started) / 60,
           h.auth_ready ? "正常" : *message ? "失败" : "等待",
           h.auth_checks, h.media_up ? "正常" : "离线", h.channels, archive,
-          h.active, cfg.clients);
+          h.active, cfg.clients,
+          h.auth_ready && !strcmp(cfg.diagnostics, "lan") ? "本机和家庭网段可见"
+                                                        : "仅本机可见");
   if (*message) {
     char escaped[6 * sizeof h.auth_error_tip];
     xml_escape(message, escaped, sizeof escaped);

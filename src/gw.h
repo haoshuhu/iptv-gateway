@@ -49,6 +49,7 @@
   X(epg_hour, 0, 23) \
   X(epg_minute, 0, 59) \
   X(epg_retry, 1, 86400) \
+  X(epg_rate_kib, 0, 65536) \
   X(epg_deadline, 1, 7200) \
   X(epg_days_back, 0, 30) \
   X(epg_days_ahead, 0, 30) \
@@ -64,7 +65,7 @@
   X(logo_max_bytes, 65536, 33554432)
 #define OPTIONS(X) \
   X(host4, 64) X(lan,64) X(host6,64) X(interface,64) X(suffix6,64) \
-  X(public_base4,320) X(public_base6,320) X(runtime,PATH_CAP) \
+  X(diagnostics,16) X(access4,16) X(access6,16) X(public_base4,320) X(public_base6,320) X(runtime,PATH_CAP) \
   X(logo_mode,16) X(channel_numbers,1024) X(iptv_interface,16)
 #define AUTH(X) X(user_id,128) X(stbid,128) X(stbtype,128) X(stb_ua,512) \
   X(mac,32) X(lan_ip,64) X(stb_ip,64) X(easip,32) X(networkid,32) \
@@ -92,9 +93,11 @@ typedef struct {
   char no[16], id[64], name[128], group[80], epgid[64], alias[128];
   char alt[64], number[DISPLAY_CAP];
   const char *live, *archive, *logo;
+  bool withdrawn;
 } Channel;
 typedef struct {
   int n, catchup, refs, capacity;
+  unsigned lineup_version;
   Channel *row;
   // Row + 1, zero for an empty slot. Only published catalogues are indexed.
   uint16_t numbers[2 * MAX_ROWS], ids[2 * MAX_ROWS];
@@ -123,9 +126,10 @@ int fmt(char *out, size_t n, const char *pattern, ...)
 char *trim(char *s);
 bool key_ok(const char *value);
 bool query(const char *q, const char *name, char *value, size_t len);
-bool allowed(const char *q, bool v6, uint32_t peer);
-bool needs_token(bool v6);
-int origin(bool v6, char *out, size_t n);
+typedef enum { DENIED, DIRECT, LOCAL_DIRECT, TOKEN } Access;
+Access playback_access(bool v6, uint32_t peer);
+bool valid_token(const char *q);
+int origin(bool v6, Access access, char *out, size_t n);
 int init_config(const char *dir);
 int configure(const char *dir);
 int serve(void);
@@ -155,9 +159,10 @@ bool builtin_mode(void);
 void logo_stats(Health *h);
 bool matches_etag(const char *headers, const char *etag);
 void cached_response(int fd, const char *etag, const char *mime,
-                     const void *body, size_t size);
+                     const void *body, size_t size,
+                     int (*send_data)(int, const void *, size_t));
 void logo_get(int fd, const char *no, const char *headers);
-void playlist_get(int fd, bool v6);
+void playlist_get(int fd, bool v6, Access access);
 int stream_url(const Channel *ch, const char *q, char *url, size_t len,
                time_t now);
 typedef struct {
@@ -170,10 +175,11 @@ int guide_restore(void);
 #ifdef __APPLE__
 void guide_warm(void);
 #endif
-void guide_get(int fd, bool gzip, bool v6, const char *headers);
+void guide_get(int fd, bool gzip, bool v6, Access access, const char *headers);
 time_t next_epg(time_t now);
 int source_delay(int status);
 void *scheduler(void *arg);
 void request_refresh(void);
+void request_guide_refresh(void);
 void note(const char *event);
 int save_source(const char *url, const char *path, time_t deadline);

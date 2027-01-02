@@ -89,6 +89,129 @@ static bool picture(const char *p, const char *end, char *path, size_t cap) {
       return true;
   return false;
 }
+// channnelInfo also contains retired services. Only the two published
+// number lists describe the current lineup. Never use our display overrides.
+typedef struct {
+  char no[16];
+  const char *begin, *end;
+} Item;
+
+static const char *spaces(const char *p, const char *end) {
+  while (p < end && isspace((unsigned char)*p))
+    p++;
+  return p;
+}
+
+static int vnum(const char *s) {
+  size_t n = strlen(s);
+  return n && n <= 4 && strspn(s, "0123456789") == n ? atoi(s) : -1;
+}
+
+static const char *read_numbers(const char *p, const char *end,
+                                unsigned char *seen, unsigned bit) {
+  if (!p || p >= end || *p++ != '[')
+    return NULL;
+  p = spaces(p, end);
+  while (p < end && *p == '"') {
+    char key[8];
+    p = json_decode(p, end, key, sizeof key);
+    int k = p ? vnum(key) : -1;
+    if (k < 0 || (seen[k] & bit))
+      return NULL;
+    seen[k] |= bit;
+    p = spaces(p, end);
+    if (p < end && *p == ']')
+      return p + 1;
+    if (p == end || *p++ != ',')
+      return NULL;
+    p = spaces(p, end);
+  }
+  return NULL;
+}
+
+static bool read_lineup(Catalog *c, const char *data, const char *end,
+                        const Item *items, int count) {
+  const char *root = memchr(data, '{', (size_t)(end - data));
+  const char *last = root ? json_object_end(root, end) : NULL;
+  if (!last || !c->n || c->n > MAX_ROWS)
+    return false;
+  char version[10];
+  if (!string_field(root, last, "version", version, sizeof version) ||
+      strspn(version, "0123456789") != strlen(version))
+    return false;
+  unsigned revision = (unsigned)atoi(version);
+  if (!revision || revision < c->lineup_version)
+    return false;
+  const char *map = json_value(root, last, "vnumMap");
+  const char *stop = map && *map == '{' ? json_object_end(map, last) : NULL;
+  const char *groups = json_value(root, last, "displayList");
+  const char *all = json_value(root, last, "vnums");
+  if (!stop || !groups || *groups != '[' || !all || all >= groups)
+    return false;
+  unsigned char seen[10000] = {0};
+  if (!read_numbers(all, groups, seen, 1))
+    return false;
+  const char *p = spaces(groups + 1, last);
+  while (p < last && *p == '{') {
+    const char *close = json_object_end(p, last);
+    if (!close || !read_numbers(json_value(p, close, "vnums"), close, seen, 2))
+      return false;
+    p = spaces(close + 1, last);
+    if (p < last && *p == ']')
+      break;
+    if (p == last || *p++ != ',')
+      return false;
+    p = spaces(p, last);
+    if (p == last || *p != '{')
+      return false;
+  }
+  if (p == last || *p != ']')
+    return false;
+  int listed = 0;
+  for (size_t i = 0; i < sizeof seen; i++) {
+    if (seen[i] == 3)
+      listed++;
+    else if (seen[i])
+      return false;
+  }
+  if (listed < c->n * 9 / 10)
+    return false;
+  bool omit[MAX_ROWS] = {false};
+  int missing = 0;
+  for (int i = 0; i < c->n; i++) {
+    const Channel *ch = &c->row[i];
+    const Item *x = NULL;
+    for (int j = 0; j < count; j++)
+      if (!strcmp(items[j].no, ch->no)) {
+        if (x)
+          return false;
+        x = &items[j];
+      }
+    char number[8], mapped[16], id[64];
+    if (!x || !string_field(x->begin, x->end, "vnum", number, sizeof number) ||
+        !string_field(x->begin, x->end, platform.epg_key, id, sizeof id) ||
+        strcmp(id, ch->epgid))
+      return false;
+    if (!strcmp(number, "NULL")) {
+      omit[i] = ch->withdrawn; // supplemental services have no public number
+      continue;
+    }
+    int k = vnum(number);
+    if (k < 0 || !string_field(map, stop, number, mapped, sizeof mapped) ||
+        strcmp(mapped, ch->no))
+      return false;
+    omit[i] = !seen[k];
+    missing += omit[i];
+  }
+  // A partial regional response must not erase a large part of the catalogue.
+  if (missing > c->n / 10 || c->n - missing < cfg.min_channels)
+    return false;
+  c->lineup_version = revision;
+  for (int i = 0; i < c->n; i++)
+    c->row[i].withdrawn = omit[i];
+  return true;
+}
+
 // Only apply a complete index. A malformed refresh keeps the compiled mapping.
 int parse_index(Catalog *c, const char *data, size_t len) {
   const char *end = data + len, *p = json_value(data, end, platform.collection);
@@ -97,10 +220,6 @@ int parse_index(Catalog *c, const char *data, size_t len) {
   const char *stop = json_object_end(p, end);
   if (!stop)
     return -1;
-  typedef struct {
-    char no[16];
-    const char *begin, *end;
-  } Item;
   Item *items = calloc(1024, sizeof *items);
   if (!items)
     return -1;
@@ -131,6 +250,8 @@ int parse_index(Catalog *c, const char *data, size_t len) {
   }
   if (!num)
     goto bad;
+  if (!read_lineup(c, data, end, items, num))
+    note("lineup incomplete or inconsistent, preserving station visibility");
   for (int i = 0; i < c->n; i++) {
     Channel *ch = &c->row[i];
     char path[256] = {0}, epg[64], name[128];
@@ -205,6 +326,16 @@ int platform_catalog(Catalog *dest, const Catalog *feed, bool online) {
     if (match && match->archive && !assign_url(&ch->archive, match->archive))
       return -1;
   }
+  // These two services were withdrawn between platform versions 11833 and
+  // 11979. Keep their metadata for a confirmed relisting, not their old feeds.
+  Catalog *previous = catalog_acquire();
+  dest->lineup_version = previous ? previous->lineup_version : 11979;
+  for (int i = 0; i < dest->n; i++) {
+    Channel *ch = &dest->row[i];
+    ch->withdrawn = previous ? !lookup(previous, ch->no)
+                             : !strcmp(ch->no, "438") || !strcmp(ch->no, "402");
+  }
+  catalog_release(previous);
   if (online) {
     unsigned char *data = NULL;
     size_t len;
@@ -219,5 +350,20 @@ int platform_catalog(Catalog *dest, const Catalog *feed, bool online) {
     } else
       note("index unavailable, using built-in mappings");
   }
+  // Compact before building lookup tables, preserving channel numbers and IDs.
+  int keep = 0;
+  for (int i = 0; i < dest->n; i++) {
+    Channel *ch = &dest->row[i];
+    if (ch->withdrawn) {
+      free((void *)ch->live);
+      free((void *)ch->archive);
+      free((void *)ch->logo);
+    } else {
+      if (keep != i)
+        dest->row[keep] = *ch;
+      keep++;
+    }
+  }
+  dest->n = keep;
   return 0;
 }

@@ -49,16 +49,14 @@ static void health(int fd, bool http) {
       *out++ = *p;
     }
     *out = 0;
-#ifdef GW_HEADLESS
-    fmt(local, sizeof local,
-        ",\"auth_error_code\":\"%s\",\"auth_error_message\":\"%s\","
-        "\"diagnostics_url\":\"\"", h.auth_error_code, message);
-#else
-    fmt(local, sizeof local,
-        ",\"auth_error_code\":\"%s\",\"auth_error_message\":\"%s\","
-        "\"diagnostics_url\":\"http://127.0.0.1:%d/diagnostics\"",
-        h.auth_error_code, message, diagnostics_port);
+    char url[64] = "";
+#ifndef GW_HEADLESS
+    if (diagnostics_port)
+      fmt(url, sizeof url, "http://127.0.0.1:%d/diagnostics", diagnostics_port);
 #endif
+    fmt(local, sizeof local,
+        ",\"auth_error_code\":\"%s\",\"auth_error_message\":\"%s\","
+        "\"diagnostics_url\":\"%s\"", h.auth_error_code, message, url);
   }
   time_t now = time(NULL);
   int n = fmt(
@@ -80,7 +78,7 @@ static void health(int fd, bool http) {
       h.source_fail, h.epg_fail, h.source_busy, h.epg_busy,
       h.synced ? (long)(now - h.synced) : -1L,
       h.epg_at ? (long)(now - h.epg_at) : -1L, (long)(now - h.started),
-      h.v6_listening && origin(true, host, sizeof host) >= 0 ? "true" : "false",
+      h.v6_listening && origin(true, playback_access(true, 0), host, sizeof host) >= 0 ? "true" : "false",
       source_archive_status(&h), auth_state_name(h.auth_state),
       h.auth_ready ? "true" : "false",
       h.auth_since ? (int)(now - h.auth_since) : -1, h.auth_checks,
@@ -91,21 +89,45 @@ static void health(int fd, bool http) {
   else
     write_all(fd, b, n);
 }
-static bool local_host(const char *headers) {
+static bool diagnostic_host(const char *headers, bool loopback) {
+  const char *end = strstr(headers, "\r\n\r\n");
   const char *host = strcasestr(headers, "\r\nHost:");
-  if (!host)
+  if (!end || !host || host >= end)
     return false;
   host += 7;
-  while (*host == ' ' || *host == '\t')
-    host++;
-  if (strncmp(host, "127.0.0.1", 9) && strncasecmp(host, "localhost", 9))
+  const char *again = strcasestr(host, "\r\nHost:");
+  if (again && again < end)
     return false;
-  host += 9;
+  host += strspn(host, " \t");
+  if (loopback) {
+    if (strncmp(host, "127.0.0.1", 9) && strncasecmp(host, "localhost", 9))
+      return false;
+    host += 9;
+  } else {
+    size_t n = strlen(cfg.host4);
+    if (strncmp(host, cfg.host4, n))
+      return false;
+    host += n;
+  }
   if (*host == ':') {
     host++;
-    host += strspn(host, "0123456789");
-  }
+    size_t digits = strspn(host, "0123456789");
+    if (!digits || digits > 5 || (!loopback && atoi(host) != cfg.port4))
+      return false;
+    host += digits;
+  } else if (!loopback && cfg.port4 != 80)
+    return false;
   return !strncmp(host, "\r\n", 2);
+}
+
+bool diagnostics_allowed(bool v6, uint32_t peer, const char *headers,
+                         bool temporary) {
+  if (v6 || !strcmp(cfg.diagnostics, "off"))
+    return false;
+  if (peer == INADDR_LOOPBACK)
+    return diagnostic_host(headers, true);
+  return !temporary && !strcmp(cfg.diagnostics, "lan") &&
+         (peer & cfg.mask) == cfg.network && diagnostic_host(headers, false);
 }
 
 static void handle(int fd, bool v6, uint32_t peer, bool diagnostics_only) {
@@ -136,10 +158,10 @@ static void handle(int fd, bool v6, uint32_t peer, bool diagnostics_only) {
   else
     q = "";
   if (!strcmp(path, "/diagnostics")) {
-    if (!v6 && peer == INADDR_LOOPBACK && local_host(space + 1))
+    if (diagnostics_allowed(v6, peer, space + 1, diagnostics_only))
       dashboard(fd);
     else
-      error_response(fd, 403);
+      error_response(fd, !strcmp(cfg.diagnostics, "off") ? 404 : 403);
     return;
   }
   if (diagnostics_only) {
@@ -147,8 +169,14 @@ static void handle(int fd, bool v6, uint32_t peer, bool diagnostics_only) {
     return;
   }
   bool only6 = !strcmp(path, "/tv6") || !strcmp(path, "/playlist-v6.m3u");
-  if (!allowed(q, v6, peer) || (!v6 && only6 && !allowed(q, true, peer))) {
-    error_response(fd, (needs_token(v6) || only6) ? 401 : 403);
+  Access incoming = playback_access(v6, peer);
+  Access access = only6 ? playback_access(true, 0) : incoming;
+  if (incoming == DENIED) {
+    error_response(fd, 403);
+    return;
+  }
+  if ((incoming == TOKEN || access == TOKEN) && !valid_token(q)) {
+    error_response(fd, 401);
     return;
   }
   if (!strcmp(path, "/") || !strcmp(path, "/health") ||
@@ -157,11 +185,11 @@ static void handle(int fd, bool v6, uint32_t peer, bool diagnostics_only) {
   else if (!strcmp(path, "/playlist.m3u") ||
            !strcmp(path, "/playlist-v4.m3u") ||
            !strcmp(path, "/playlist-v6.m3u"))
-    playlist_get(fd, v6 || only6);
+    playlist_get(fd, v6 || only6, access);
   else if (!strcmp(path, "/epgiptv.gz") || !strcmp(path, "/epgiptv.xml.gz"))
-    guide_get(fd, true, v6, space + 1);
+    guide_get(fd, true, v6, access, space + 1);
   else if (!strcmp(path, "/epgiptv.xml"))
-    guide_get(fd, false, v6, NULL);
+    guide_get(fd, false, v6, access, NULL);
   else if (!strncmp(path, "/logo/", 6)) {
     char *no = path + 6;
     char *dot = strrchr(no, '.');
@@ -400,7 +428,7 @@ static int wait_for_auth(int control_fd) {
 #ifdef GW_HEADLESS
   int diag = -1;
 #else
-  int diag = listener(false, true);
+  int diag = !strcmp(cfg.diagnostics, "off") ? -1 : listener(false, true);
 #endif
   struct pollfd p[] = {{control_fd, POLLIN, 0}, {diag, POLLIN, 0}};
   int result = 0;
@@ -468,7 +496,7 @@ int serve(void) {
   }
   // IPv6 is optional: an IPv4-only network or kernel must not stop the gateway.
   pthread_mutex_lock(&mu);
-  diagnostics_port = cfg.port4;
+  diagnostics_port = !strcmp(cfg.diagnostics, "off") ? 0 : cfg.port4;
   state.v6_listening = l6 >= 0;
   pthread_mutex_unlock(&mu);
   struct pollfd fds[3] = {{l4, POLLIN, 0}, {l6, POLLIN, 0}, {ctl, POLLIN, 0}};

@@ -348,6 +348,10 @@ int build_catalog(bool cached) {
   c->refs = 1;
   pthread_mutex_lock(&mu);
   Catalog *old = catalog;
+  bool changed = old && old->n != c->n;
+  for (int i = 0; old && !changed && i < c->n; i++)
+    changed = strcmp(old->row[i].id, c->row[i].id) ||
+              strcmp(old->row[i].epgid, c->row[i].epgid);
   catalog = c;
   if (!same_guide_icons(old, c))
     state.guide_revision++;
@@ -356,6 +360,8 @@ int build_catalog(bool cached) {
   state.synced = stamp;
   pthread_mutex_unlock(&mu);
   catalog_release(old);
+  if (changed && builtin_mode())
+    request_guide_refresh();
   return 200;
 fail:
 #ifdef GW_TEST_FEED
